@@ -19,7 +19,8 @@ import numpy as np
 
 from catalog import File
 from downloads import CHUNK, Downloads
-from speaking import ASSETS, PRESET_REVISION, TOKENS, Speaker, Voices, load_pocket, preset_files, synthesize
+from speaking import (ASSETS, LEAD, LETTERS, PRESET_REVISION, TOKENS, Speaker, Speech, Stopped, Voices,
+                      load_pocket, preset_files, synthesize)
 
 
 class Here:
@@ -32,6 +33,12 @@ class Here:
 
     def ask(self, method: str, *args):
         return getattr(self.made, method)(*args)
+
+    def stream(self, method: str, *args):
+        return getattr(self.made, method)(*args)
+
+    def stay(self) -> None:
+        pass
 
 
 class Answer(io.BytesIO):
@@ -228,6 +235,7 @@ class DefaultVoice(unittest.TestCase):
             loaded["path"] = Path(config)
             loaded["files"] = [json.loads(value.partition(": ")[2]) for line in Path(config).read_text().splitlines()
                                if "_path" in (value := line.strip())]
+            return Mock()
 
         package.TTSModel.load_model.side_effect = load
         with patch.dict(sys.modules, {"pocket_tts": package}):
@@ -301,6 +309,132 @@ class DefaultVoice(unittest.TestCase):
         with wave.open(io.BytesIO(result["audio"])) as audio:
             self.assertEqual((audio.getframerate(), audio.getnframes()), (8000, 4000))
         self.assertFalse((self.root / "voices").exists())
+
+    def speaking(self, model):
+        """`main` with the standard voice ready, its actions, and `model` as Pocket."""
+        with patch.dict(sys.modules, {"soundfile": Mock()}):
+            import main
+        self.prepare("en")
+        for change in (patch("speaking.load_pocket", return_value=model), patch.object(main, "voices", self.voices)):
+            change.start()
+            self.addCleanup(change.stop)
+        return main, {name: action["run"] for name, action in main.extension.actions.items()}
+
+    def test_a_text_is_heard_before_all_of_it_is_made(self):
+        model, more = pocket(), threading.Semaphore(0)
+
+        def stream(state, text):
+            for n in range(6):
+                if n >= 4:
+                    more.acquire()
+                yield Mock(numpy=lambda n=n: np.full(800, n / 10))
+
+        model.generate_audio_stream.side_effect = stream
+        main, run = self.speaking(model)
+        # Made at once, as its first pieces are: little of it is kept ahead.
+        self.voices.speed = 9.0
+        first = run["say"]({"text": "aspen birch cedar", "language": "en"}, {})
+        self.assertEqual((first["rate"], first["language"], first["done"]), (8000, "en", False))
+        heard = [base64.b64decode(first["audio"])]
+        self.assertGreaterEqual(len(heard[0]) / 2 / 8000, LEAD)
+        more.release(2)
+        speech, done = first["speech"], False
+        while not done:
+            part = run["say_more"]({"speech": speech}, {})
+            heard.append(base64.b64decode(part["audio"]))
+            done = part["done"]
+        self.assertEqual(len(b"".join(heard)), 6 * 800 * 2)
+        self.assertEqual(main.speeches, {})
+        with self.assertRaises(ValueError):
+            run["say_more"]({"speech": speech}, {})
+
+    def test_one_that_is_stopped_makes_no_more_and_the_next_is_said_at_once(self):
+        model, made = pocket(), []
+        model.stopped = threading.Event()
+
+        def stream(state, text):
+            for n in range(10_000):
+                if model.stopped.is_set():
+                    raise Stopped
+                made.append(text)
+                yield Mock(numpy=lambda: np.ones(4000))
+
+        model.generate_audio_stream.side_effect = stream
+        _, run = self.speaking(model)
+        first = run["say"]({"text": "aspen", "language": "en"}, {})
+        run["say_stop"]({"speech": first["speech"]}, {})
+        run["say_stop"]({"speech": first["speech"]}, {})
+        second = run["say"]({"text": "birch", "language": "en"}, {})
+        self.assertFalse(second["done"])
+        self.assertFalse(model.stopped.is_set())
+        self.assertLess(made.count("aspen"), 10_000)
+        run["say_stop"]({"speech": second["speech"]}, {})
+
+    def test_a_voice_that_fails_in_the_middle_gives_what_it_made_and_says_so(self):
+        model = pocket()
+
+        def stream(state, text):
+            for _ in range(5):
+                yield Mock(numpy=lambda: np.ones(800))
+            raise ValueError("Pocket broke")
+
+        model.generate_audio_stream.side_effect = stream
+        main, run = self.speaking(model)
+        first = run["say"]({"text": "aspen", "language": "en"}, {})
+        sound = base64.b64decode(first["audio"])
+        with self.assertRaises(ValueError):
+            for _ in range(9):
+                sound += base64.b64decode(run["say_more"]({"speech": first["speech"]}, {})["audio"])
+        self.assertEqual(len(sound), 5 * 800 * 2)
+        self.assertEqual(main.speeches, {})
+        with self.assertRaises(ValueError):
+            run["say"]({"text": "aspen", "language": "it"}, {})
+
+    def test_more_is_kept_ahead_where_a_text_is_made_slower_than_it_is_said(self):
+        text = "a" * LETTERS * 10
+
+        def ahead(speed):
+            now = [0.0]
+
+            def made():
+                yield 8000, "en"
+                while True:
+                    now[0] += 0.1 / speed
+                    yield bytes(1600)
+
+            speech = Speech(made(), text, speed, lambda _: None, clock=lambda: now[0])
+            sound = speech.take()
+            speech.stop()
+            return len(base64.b64decode(sound["audio"])) / 2 / 8000
+
+        # Ten seconds made at half the pace: the first half is there before it starts.
+        self.assertGreater(ahead(0.5), 5)
+        self.assertGreaterEqual(ahead(4), LEAD)
+
+    def test_an_agent_who_comes_to_a_meeting_has_its_voice_loaded(self):
+        model = pocket()
+        saying(model)
+        model.generate_audio_stream.side_effect = lambda state, text: [Mock(numpy=lambda: np.ones(800))]
+        main, run = self.speaking(model)
+        loaded = threading.Event()
+        ears = Mock()
+        ears.status.return_value = {}
+        prepare = self.voices.prepare
+
+        def prepared(*args):
+            prepare(*args)
+            loaded.set()
+
+        with patch.object(main, "ears", ears), patch.object(self.voices, "prepare", side_effect=prepared), \
+                patch.object(main, "described", return_value=None):
+            run["prepare"]({}, {})
+            run["prepare"]({}, {"by": "meeting:m", "actor_id": "aspen"})
+            self.assertTrue(loaded.wait(5))
+        # Once, and used once: what it says next finds it as it stays.
+        model.get_state_for_audio_prompt.assert_called_once()
+        self.assertEqual(model.generate_audio_stream.call_count, 1)
+        self.voices.speak_default("fixture", "en")
+        model.get_state_for_audio_prompt.assert_called_once()
 
     def test_a_long_text_is_said_whole(self):
         self.prepare("en")

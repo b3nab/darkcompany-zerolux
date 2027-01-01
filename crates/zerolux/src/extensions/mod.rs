@@ -135,6 +135,24 @@ struct Loaded {
     process: Option<Arc<process::Process>>,
 }
 
+/// The process an action runs in, and how long the action may last.
+struct Reached {
+    process: Result<Arc<process::Process>>,
+    limit: std::time::Duration,
+}
+
+impl Reached {
+    async fn run(self, action: &str, input: Value, caller: &Caller) -> Result<Value> {
+        self.process?
+            .request_within(
+                "action.run",
+                json!({"action": action, "input": input, "caller": caller}),
+                self.limit,
+            )
+            .await
+    }
+}
+
 pub struct Extensions {
     store: Store,
     /// Where extensions keep their logs.
@@ -1626,6 +1644,21 @@ impl Extensions {
         actions
     }
 
+    /// Whether an enabled extension has an action.
+    pub(crate) async fn has_action(&self, extension: &str, action: &str) -> bool {
+        self.loaded
+            .read()
+            .await
+            .get(extension)
+            .is_some_and(|found| {
+                found
+                    .contributes
+                    .actions
+                    .iter()
+                    .any(|spec| spec.name == action)
+            })
+    }
+
     /// Runs an enabled extension's action with `input`, checked against its schema, for
     /// `caller`, and records it.
     pub async fn run(
@@ -1635,47 +1668,9 @@ impl Extensions {
         action: &str,
         input: Value,
     ) -> Result<Value> {
-        let (spec, process) = {
-            let loaded = self.loaded.read().await;
-            let found = loaded.get(extension).ok_or_else(|| {
-                Error::Invalid(format!("{extension} is not enabled in this workspace"))
-            })?;
-            let spec = found
-                .contributes
-                .actions
-                .iter()
-                .find(|spec| spec.name == action)
-                .cloned()
-                .ok_or_else(|| Error::Invalid(format!("{extension} has no action `{action}`")))?;
-            (spec, found.process.clone())
-        };
-        let validator = jsonschema::validator_for(&spec.input)
-            .map_err(|error| Error::Invalid(format!("Its input schema is invalid: {error}")))?;
-        let problems: Vec<String> = validator
-            .iter_errors(&input)
-            .map(|error| format!("{}: {error}", error.instance_path()))
-            .collect();
-        if !problems.is_empty() {
-            bail!(Error::Invalid(format!(
-                "The input does not fit `{action}`: {}",
-                problems.join("; ")
-            )));
-        }
+        let reached = self.reach(extension, action, &input).await?;
         let started = Instant::now();
-        let result = match process {
-            Some(process) => {
-                process
-                    .request_within(
-                        "action.run",
-                        json!({"action": action, "input": input, "caller": caller}),
-                        std::time::Duration::from_secs(spec.seconds.unwrap_or(60)),
-                    )
-                    .await
-            }
-            None => Err(anyhow::anyhow!(
-                "{extension} has no running part for its actions"
-            )),
-        };
+        let result = reached.run(action, input, &caller).await;
         let error = result.as_ref().err().map(|error| format!("{error:#}"));
         let _ = extension_calls::ActiveModel {
             workspace_id: Set(self.store.workspace_id().to_owned()),
@@ -1693,6 +1688,56 @@ impl Extensions {
         .insert(self.store.db())
         .await;
         result
+    }
+
+    /// Goes on with what an action already recorded began, as taking the rest of what it
+    /// makes a little at a time: it is no call of its own.
+    pub(crate) async fn go_on(
+        &self,
+        caller: &Caller,
+        extension: &str,
+        action: &str,
+        input: Value,
+    ) -> Result<Value> {
+        self.reach(extension, action, &input)
+            .await?
+            .run(action, input, caller)
+            .await
+    }
+
+    /// An enabled extension's action that takes `input`: how long it may last, and its process.
+    async fn reach(&self, extension: &str, action: &str, input: &Value) -> Result<Reached> {
+        let (spec, process) = {
+            let loaded = self.loaded.read().await;
+            let found = loaded.get(extension).ok_or_else(|| {
+                Error::Invalid(format!("{extension} is not enabled in this workspace"))
+            })?;
+            let spec = found
+                .contributes
+                .actions
+                .iter()
+                .find(|spec| spec.name == action)
+                .cloned()
+                .ok_or_else(|| Error::Invalid(format!("{extension} has no action `{action}`")))?;
+            (spec, found.process.clone())
+        };
+        let validator = jsonschema::validator_for(&spec.input)
+            .map_err(|error| Error::Invalid(format!("Its input schema is invalid: {error}")))?;
+        let problems: Vec<String> = validator
+            .iter_errors(input)
+            .map(|error| format!("{}: {error}", error.instance_path()))
+            .collect();
+        if !problems.is_empty() {
+            bail!(Error::Invalid(format!(
+                "The input does not fit `{action}`: {}",
+                problems.join("; ")
+            )));
+        }
+        Ok(Reached {
+            process: process
+                .ok_or_else(|| anyhow::anyhow!("{extension} has no running part for its actions")),
+            limit: std::time::Duration::from_secs(spec.seconds.unwrap_or(60)),
+        })
     }
 
     /// The implementations of an extension point, among enabled extensions.

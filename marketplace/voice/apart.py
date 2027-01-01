@@ -4,6 +4,7 @@ again when it is next asked. Voice itself stays small.
 
 The process speaks over its input and output, and ends with Voice."""
 
+import inspect
 import os
 import pickle
 import subprocess
@@ -40,23 +41,59 @@ class Apart:
     def ask(self, method: str, *args):
         """What a method of it answers; what it raises is raised here."""
         with self.lock:
-            if not self.running:
-                self.stop()
-                self.process = subprocess.Popen([sys.executable, str(Path(__file__).resolve())],
-                                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                creationflags=machine.NO_WINDOW)
-                self._send(self.made)
-            self._send((method, args))
+            self._asked(method, args)
             try:
-                said, value = pickle.load(self.process.stdout)
-            except (EOFError, OSError, pickle.UnpicklingError) as error:
-                self.stop()
-                raise Gone("Its process ended before it answered") from error
+                said, value = self._answer()
             finally:
                 self.used = self.clock()
         if said == "raised":
             raise value
         return value
+
+    def stream(self, method: str, *args):
+        """What a method of it yields, each as it is made; closed before its end, so is the
+        method. It keeps the process to itself: taken from its first to its last in one thread."""
+        with self.lock:
+            self._asked(method, args)
+            try:
+                while True:
+                    said, value = self._answer()
+                    if said != "yielded":
+                        break
+                    try:
+                        yield value
+                    except GeneratorExit:
+                        try:
+                            self._send(False)
+                            self._answer()
+                        except Gone:
+                            pass
+                        raise
+                    self._send(True)
+            finally:
+                self.used = self.clock()
+        if said == "raised":
+            raise value
+
+    def stay(self) -> None:
+        """It will be asked soon: it is kept as if it had been."""
+        self.used = self.clock()
+
+    def _asked(self, method: str, args: tuple) -> None:
+        if not self.running:
+            self.stop()
+            self.process = subprocess.Popen([sys.executable, str(Path(__file__).resolve())],
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            creationflags=machine.NO_WINDOW)
+            self._send(self.made)
+        self._send((method, args))
+
+    def _answer(self) -> tuple:
+        try:
+            return pickle.load(self.process.stdout)
+        except (EOFError, OSError, pickle.UnpicklingError) as error:
+            self.stop()
+            raise Gone("Its process ended before it answered") from error
 
     def _send(self, what) -> None:
         try:
@@ -96,17 +133,32 @@ def serve() -> None:
     asked = sys.stdin.buffer
     module, name, args = pickle.load(asked)
     made = getattr(__import__(module), name)(*args)
+
+    def answer(said: str, value) -> None:
+        pickle.dump((said, value), answers)
+        answers.flush()
+
     while True:
         try:
             method, args = pickle.load(asked)
         except EOFError:
             return
         try:
-            answer = "answered", getattr(made, method)(*args)
+            value = getattr(made, method)(*args)
+            if inspect.isgenerator(value):
+                for part in value:
+                    answer("yielded", part)
+                    # Whoever asked takes the next, or wants no more.
+                    if not pickle.load(asked):
+                        value.close()
+                        break
+                value = None
+        except EOFError:
+            return
         except Exception as error:  # noqa: BLE001
-            answer = "raised", error if type(error).__module__ in ("builtins", "engines") else RuntimeError(str(error))
-        pickle.dump(answer, answers)
-        answers.flush()
+            answer("raised", error if type(error).__module__ in ("builtins", "engines") else RuntimeError(str(error)))
+        else:
+            answer("answered", value)
 
 
 if __name__ == "__main__":

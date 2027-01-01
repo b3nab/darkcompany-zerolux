@@ -43,11 +43,20 @@ use crate::{
     store::{Error, Result, Store, now_ms, text},
 };
 
+mod floor;
 mod hearing;
 mod speaking;
 
 use speaking::{Meeting as Heard, VOICE, subtitle};
 
+/// How much of a sound holds a voice, in seconds, for the agent who speaks to wait, and below
+/// which it was a noise nobody said anything in: a "sì" alone holds 0.2.
+const VOICE_HOLDS: f64 = 0.25;
+const VOICE_SAYS: f64 = 0.12;
+/// How often a sound over an agent is asked about while it goes on, in samples; and, where
+/// Voice cannot tell, how long it lasts before it is taken for a voice.
+const ASKED: usize = hearing::RATE as usize * 3 / 20;
+const LASTS: usize = hearing::RATE as usize;
 /// With no person left in its room for this long, a meeting ends.
 const DEPARTURE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(5);
@@ -602,24 +611,17 @@ impl Meetings {
             return;
         }
         let (stop, stopped) = watch::channel(false);
-        // Counts the times a person started speaking.
-        let (interrupt, interrupted) = watch::channel(0u64);
         let meeting = Arc::new(Heard {
             id: id.to_owned(),
             chat: chat.to_owned(),
             room: room.to_owned(),
             heard: Default::default(),
+            floor: Default::default(),
         });
-        let task = tokio::spawn(
-            self.clone()
-                .follow(meeting.clone(), interrupt, stopped.clone()),
-        );
-        let voices = self.runtime().map(|runtime| {
-            tokio::spawn(
-                self.clone()
-                    .speak(meeting, runtime.changes(), interrupted, stopped),
-            )
-        });
+        let task = tokio::spawn(self.clone().follow(meeting.clone(), stopped.clone()));
+        let voices = self
+            .runtime()
+            .map(|runtime| tokio::spawn(self.clone().speak(meeting, runtime.changes(), stopped)));
         listeners.insert(
             id.to_owned(),
             Listener {
@@ -631,12 +633,7 @@ impl Meetings {
         );
     }
 
-    async fn follow(
-        self,
-        meeting: Arc<Heard>,
-        interrupt: watch::Sender<u64>,
-        mut stop: watch::Receiver<bool>,
-    ) {
+    async fn follow(self, meeting: Arc<Heard>, mut stop: watch::Receiver<bool>) {
         while !*stop.borrow() {
             // As the notice subscription does: the SDK's own timeout, and every room it
             // joined closed explicitly.
@@ -653,9 +650,7 @@ impl Meetings {
             match joined.await {
                 Ok((inside, mut events)) => {
                     let inside = Arc::new(inside);
-                    let done = self
-                        .attend(&meeting, &inside, &mut events, &interrupt, &mut stop)
-                        .await;
+                    let done = self.attend(&meeting, &inside, &mut events, &mut stop).await;
                     // Dropping a `Room` leaves its connection open.
                     let _ = inside.close().await;
                     if done {
@@ -681,7 +676,6 @@ impl Meetings {
         meeting: &Arc<Heard>,
         inside: &Arc<Room>,
         events: &mut tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
-        interrupt: &watch::Sender<u64>,
         stop: &mut watch::Receiver<bool>,
     ) -> bool {
         let (id, room) = (meeting.id.as_str(), meeting.room.as_str());
@@ -741,12 +735,12 @@ impl Meetings {
                         if let Some(actor) = actor.into_iter().next() {
                             let sid = publication.sid().to_string();
                             let (gone, ended) = oneshot::channel();
-                            let ear = ears.spawn(ear(
+                            let ear = ears.spawn(self.clone().ear(
+                                meeting.clone(),
                                 track,
                                 actor,
                                 sid.clone(),
                                 phrases.clone(),
-                                interrupt.clone(),
                                 ended,
                             ));
                             if let Some((old, _)) = heard.insert(sid, (ear, gone)) {
@@ -802,13 +796,10 @@ impl Meetings {
         self,
         meeting: Arc<Heard>,
         room: Arc<Room>,
-        mut said: mpsc::UnboundedReceiver<(String, String, Vec<i16>)>,
+        mut said: mpsc::UnboundedReceiver<Said>,
     ) {
-        while let Some((actor, track, samples)) = said.recv().await {
-            if let Err(error) = self
-                .transcribed(&meeting, &room, &actor, &track, &samples)
-                .await
-            {
+        while let Some(said) = said.recv().await {
+            if let Err(error) = self.transcribed(&meeting, &room, said).await {
                 tracing::warn!(
                     meeting = meeting.id,
                     error = format!("{error:#}"),
@@ -818,21 +809,30 @@ impl Meetings {
         }
     }
 
-    async fn transcribed(
-        &self,
-        meeting: &Heard,
-        room: &Room,
-        actor: &str,
-        track: &str,
-        samples: &[i16],
-    ) -> anyhow::Result<()> {
+    async fn transcribed(&self, meeting: &Heard, room: &Room, said: Said) -> anyhow::Result<()> {
+        let Said {
+            actor,
+            track,
+            samples,
+            sound,
+        } = said;
+        // A noise is no words: a model asked to write one makes them up.
+        if let Some(seconds) = self.voiced(meeting, &samples).await {
+            if seconds < VOICE_SAYS {
+                return Ok(());
+            }
+            // An agent waits for what was said before it speaks; one only followed goes on.
+            if seconds >= VOICE_HOLDS || !sound.over_agent {
+                sound.voice();
+            }
+        }
         let runtime = self.runtime().context("The kernel is stopping")?;
         let caller = Caller {
-            actor_id: Some(actor.to_owned()),
+            actor_id: Some(actor.clone()),
             by: Some(format!("meeting:{}", meeting.id)),
             ..Caller::default()
         };
-        let audio = base64::engine::general_purpose::STANDARD.encode(hearing::wav(samples));
+        let audio = base64::engine::general_purpose::STANDARD.encode(hearing::wav(&samples));
         let heard = runtime
             .extensions
             .run(caller, VOICE, "transcribe", json!({ "audio": audio }))
@@ -845,7 +845,13 @@ impl Meetings {
         if let Some(language) = heard["language"].as_str() {
             *meeting.heard.lock().expect("heard") = Some(language.to_owned());
         }
-        let who = ChatIdentity::person(actor);
+        // Words take the floor from the agent who speaks; one only followed goes on.
+        if sound.over_agent && floor::nods(text) {
+            drop(sound);
+        } else {
+            sound.words();
+        }
+        let who = ChatIdentity::person(&actor);
         self.0
             .store
             .send_chat_message(
@@ -861,7 +867,91 @@ impl Meetings {
         // As any message of theirs: its agents hear it, a stopped session goes on.
         runtime.changed();
         runtime.wake_members(&who, &meeting.chat).await;
-        subtitle(room, text, track).await
+        subtitle(room, text, &track).await
+    }
+
+    /// How many seconds of a sound hold a voice, as Voice tells it; none where it cannot.
+    async fn voiced(&self, meeting: &Heard, samples: &[i16]) -> Option<f64> {
+        let voice = self.voice(meeting, None)?;
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let sound = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let told = voice.ask("voiced", json!({ "sound": sound })).await.ok()?;
+        told["seconds"].as_f64()
+    }
+
+    /// One person's microphone, cut into phrases, each to be written, the one being said too
+    /// when the track goes away (`gone`). A sound lowers the agent who speaks from its start,
+    /// and holds it as soon as it is a voice.
+    async fn ear(
+        self,
+        meeting: Arc<Heard>,
+        track: RemoteAudioTrack,
+        actor: String,
+        sid: String,
+        phrases: mpsc::UnboundedSender<Said>,
+        mut gone: oneshot::Receiver<()>,
+    ) {
+        let mut sound: Option<Arc<floor::Sound>> = None;
+        let mut asking: Option<JoinHandle<()>> = None;
+        let mut asked = 0;
+        let mut stream = listen_to(track.rtc_track());
+        let mut cutter = Some(hearing::Cutter::default());
+        while let Some(cut) = &mut cutter {
+            let frame = tokio::select! {
+                frame = stream.next() => frame,
+                _ = &mut gone => None,
+            };
+            let heard = match &frame {
+                Some(frame) => cut.feed(&frame.data),
+                None => cutter.take().expect("cutter").finish(),
+            };
+            for heard in heard {
+                match heard {
+                    hearing::Heard::Started => {
+                        asked = 0;
+                        sound = Some(Arc::new(meeting.floor.sound()));
+                    }
+                    hearing::Heard::Nothing => sound = None,
+                    hearing::Heard::Phrase(samples) => {
+                        let sound = sound
+                            .take()
+                            .unwrap_or_else(|| Arc::new(meeting.floor.sound()));
+                        sound.ended();
+                        let _ = phrases.send(Said {
+                            actor: actor.clone(),
+                            track: sid.clone(),
+                            samples,
+                            sound,
+                        });
+                    }
+                }
+            }
+            let Some(going) = cutter.as_ref().and_then(hearing::Cutter::going) else {
+                continue;
+            };
+            // Cut for its length, it goes on.
+            let sound = sound.get_or_insert_with(|| {
+                asked = 0;
+                Arc::new(meeting.floor.sound())
+            });
+            let ready = asking.as_ref().is_none_or(JoinHandle::is_finished);
+            if sound.is_voice() || !meeting.floor.spoken() || !ready || going.len() < asked + ASKED
+            {
+                continue;
+            }
+            asked = going.len();
+            let (me, meeting, sound) = (self.clone(), meeting.clone(), sound.clone());
+            let samples = going.to_vec();
+            asking = Some(tokio::spawn(async move {
+                let voice = match me.voiced(&meeting, &samples).await {
+                    Some(seconds) => seconds >= VOICE_HOLDS,
+                    None => samples.len() >= LASTS,
+                };
+                if voice {
+                    sound.voice();
+                }
+            }));
+        }
     }
 
     /// Who the kernel sees in the room now; a change reaches the people.
@@ -900,37 +990,13 @@ impl Meetings {
     }
 }
 
-/// One person's microphone, cut into phrases: each start of speech is told at once, each
-/// phrase goes to be written, the one being said too when the track goes away (`gone`).
-async fn ear(
-    track: RemoteAudioTrack,
+/// What a person said, to be written.
+struct Said {
     actor: String,
-    sid: String,
-    phrases: mpsc::UnboundedSender<(String, String, Vec<i16>)>,
-    interrupt: watch::Sender<u64>,
-    mut gone: oneshot::Receiver<()>,
-) {
-    let tell = |heard: hearing::Heard| match heard {
-        hearing::Heard::Started => interrupt.send_modify(|times| *times += 1),
-        hearing::Heard::Phrase(samples) => {
-            let _ = phrases.send((actor.clone(), sid.clone(), samples));
-        }
-    };
-    let mut stream = listen_to(track.rtc_track());
-    let mut cutter = hearing::Cutter::default();
-    loop {
-        let frame = tokio::select! {
-            frame = stream.next() => frame,
-            _ = &mut gone => None,
-        };
-        let Some(frame) = frame else { break };
-        for heard in cutter.feed(&frame.data) {
-            tell(heard);
-        }
-    }
-    for heard in cutter.finish() {
-        tell(heard);
-    }
+    track: String,
+    samples: Vec<i16>,
+    /// How the agents who speak take it, until it is written.
+    sound: Arc<floor::Sound>,
 }
 
 /// A microphone as the kernel hears it: every frame kept until read, however late the kernel

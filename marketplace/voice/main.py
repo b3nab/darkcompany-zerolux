@@ -9,6 +9,7 @@
 #   "sentencepiece",
 #   "pocket-tts==2.1.0",
 #   "faster-whisper>=1.2",
+#   "onnxruntime",
 #   "sherpa-onnx>=1.12",
 #   "mlx-audio>=0.5.8; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "voxcpm>=2.0.3; sys_platform != 'darwin' or platform_machine != 'arm64'",
@@ -28,15 +29,17 @@ import time
 import uuid
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 
 import catalog
+import telling
 from designing import Designer
 from downloads import Downloads
 from engines import EngineError
 from hearing import Config, Ears, Runtimes, decode
 from speaking import MODELS as LANGUAGES
-from speaking import Voices, sentences
+from speaking import Speech, Voices, sentences
 
 # Each language with its name, the same for every client.
 NAMES = {"it": "Italian", "en": "English"}
@@ -67,6 +70,10 @@ def heard(audio, rate: int, language: str) -> str:
 
 designer = Designer(heard)
 voices: Voices | None = None
+# What is being said, until all of it was taken.
+speeches: dict[str, Speech] = {}
+# How long one that nobody takes any more is kept, in seconds.
+LEFT = 60
 
 
 def start() -> None:
@@ -120,6 +127,9 @@ def rest() -> None:
         ears.idle()
         voices.idle()
         designer.idle()
+        for ident, speech in list(speeches.items()):
+            if time.monotonic() - speech.taken > LEFT:
+                forgotten(ident)
 
 
 extension.started.append(start)
@@ -134,6 +144,11 @@ def by_person(caller: dict) -> bool:
 def person(caller: dict) -> None:
     if not by_person(caller):
         raise PermissionError("Only a person changes Voice's settings")
+
+
+def in_meeting(caller: dict) -> bool:
+    """Asked by the kernel for a meeting."""
+    return (caller.get("by") or "").startswith("meeting:")
 
 
 def actors() -> dict:
@@ -166,14 +181,43 @@ def described(actor_id: str) -> dict | None:
     seconds=300,
 )
 def transcribe(input: dict, caller: dict) -> dict:
+    if in_meeting(caller):
+        voices.stay()
     audio = decode(base64.b64decode(input["audio"]))
     return ears.hear(audio, vocabulary())
 
 
-@extension.action("prepare", "Prepare", "Load the transcription model, as a microphone opens")
+@extension.action(
+    "voiced", "Voiced", "How many seconds of a sound hold a voice, and not a noise",
+    input={"type": "object", "required": ["sound"], "properties": {
+        "sound": {"type": "string", "description": "Base64 16-bit mono at 16 kHz"},
+    }},
+)
+def voiced(input: dict, caller: dict) -> dict:
+    sound = np.frombuffer(base64.b64decode(input["sound"]), dtype="<i2").astype(np.float32) / 32768
+    return {"seconds": round(telling.voiced(sound), 3)}
+
+
+@extension.action("prepare", "Prepare", "Load the transcription model, as a microphone opens; asked "
+                  "for an agent in a meeting, its voice too")
 def prepare(input: dict, caller: dict) -> dict:
     prepare_now()
+    if in_meeting(caller) and caller.get("actor_id"):
+        prepare_voice(caller["actor_id"])
     return ears.status()
+
+
+def prepare_voice(actor_id: str) -> None:
+    """Loads the voice an agent will speak with, in the background."""
+
+    def load() -> None:
+        try:
+            own = described(actor_id)
+            voices.prepare(actor_id if own else None, own and own["language"])
+        except Exception as error:  # noqa: BLE001
+            print(f"The voice did not load: {error}", file=sys.stderr)
+
+    threading.Thread(target=load, name="prepare voice", daemon=True).start()
 
 
 def model_shown(model: catalog.Model) -> dict:
@@ -320,6 +364,62 @@ def speak(input: dict, caller: dict) -> dict:
         raise ValueError("This agent has no voice")
     said = voices.speak(input["actor_id"], input["text"], input.get("language"), voice["language"])
     return {**said, "audio": base64.b64encode(said["audio"]).decode()}
+
+
+@extension.action(
+    "say", "Say", "Text in an agent's voice, or in the standard one without `actor_id`, heard while "
+    "it is made: base64 16-bit mono sound at `rate`, the rest with `say_more` until `done`",
+    input={"type": "object", "required": ["text"], "properties": {
+        "actor_id": {"type": "string", "description": "Agent"},
+        "text": {"type": "string", "minLength": 1},
+        "language": {"type": "string", "oneOf": CHOICES},
+        "speech": {"type": "string", "description": "What to call it, to stop it before its first sound"},
+    }, "anyOf": [{"required": ["actor_id"]}, {"required": ["language"]}]},
+    seconds=300,
+)
+def say(input: dict, caller: dict) -> dict:
+    actor = input.get("actor_id")
+    voice = described(actor) if actor else None
+    if actor and voice is None:
+        raise ValueError("This agent has no voice")
+    speech = voices.say(actor, input["text"], input.get("language"), voice["language"] if voice else "")
+    ident = input.get("speech") or uuid.uuid4().hex
+    speeches[ident] = speech
+    return {"speech": ident, **taken(ident), "rate": speech.rate, "language": speech.language}
+
+
+SPEECH = {"type": "object", "required": ["speech"], "properties": {"speech": {"type": "string"}}}
+
+
+@extension.action("say_more", "Say more", "The sound made since it was last asked", input=SPEECH, seconds=300)
+def say_more(input: dict, caller: dict) -> dict:
+    return taken(input["speech"])
+
+
+@extension.action("say_stop", "Stop saying", "The rest of a text is not made", input=SPEECH)
+def say_stop(input: dict, caller: dict) -> dict:
+    forgotten(input["speech"])
+    return {}
+
+
+def taken(ident: str) -> dict:
+    speech = speeches.get(ident)
+    if speech is None:
+        raise ValueError("Nothing is being said")
+    try:
+        sound = speech.take()
+    except Exception:
+        speeches.pop(ident, None)
+        raise
+    if sound["done"]:
+        speeches.pop(ident, None)
+    return sound
+
+
+def forgotten(ident: str) -> None:
+    speech = speeches.pop(ident, None)
+    if speech:
+        speech.stop()
 
 
 @extension.action(
