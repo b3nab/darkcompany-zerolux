@@ -29,7 +29,7 @@ export function PageHead({
   beside?: ReactNode;
 }) {
   if (useInTab())
-    return children ? (
+    return children || beside ? (
       <ViewHead
         title={String(title)}
         detail={beside}

@@ -1031,6 +1031,7 @@ export function SessionView({
             : (tabs.find((tab) => tab.key === pane)?.title ?? "Panel")
         }
         close={() => setPane(undefined)}
+        keys={appKeys("J")}
       >
         {code}
       </BesidePanel>

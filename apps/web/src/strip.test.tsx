@@ -308,3 +308,31 @@ test("browser tabs are local to the page session and restore without replacing o
     });
   }
 });
+
+test("a page in a tab keeps the way between its sides, also for who can do nothing in it", async () => {
+  const { PageHead } = await import("./panes");
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const shown = async (sides: boolean) => {
+    await act(async () =>
+      root!.render(
+        <TabPanes
+          tabs={{ browse: startWith("/org"), go: () => {} }}
+          label={() => ({ title: "Fixture", mark: null })}
+          page={() => (
+            <PageHead
+              title="Fixture"
+              beside={sides ? <button data-sides /> : undefined}
+            >
+              {false}
+            </PageHead>
+          )}
+        />,
+      ),
+    );
+    return !!document.querySelector("[data-view-head]");
+  };
+  expect(await shown(true)).toBe(true);
+  expect(document.querySelector("[data-sides]")).not.toBeNull();
+  // With nothing to do and one side alone, its tab is enough.
+  expect(await shown(false)).toBe(false);
+});

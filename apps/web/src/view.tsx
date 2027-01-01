@@ -223,11 +223,14 @@ export function BesidePanel({
   title,
   detail,
   close,
+  keys,
   children,
 }: {
   title: string;
   detail?: ReactNode;
   close: () => void;
+  /** What closes it from the keyboard. */
+  keys?: string;
   children: ReactNode;
 }) {
   return (
@@ -240,7 +243,7 @@ export function BesidePanel({
         {detail && (
           <span className="truncate text-[13px] text-faint">{detail}</span>
         )}
-        <Hint text="Close" keys="CmdOrCtrl+J">
+        <Hint text="Close" keys={keys}>
           <Button
             variant="ghost"
             size="icon-sm"

@@ -269,7 +269,7 @@ function Lobby({
               className="flex items-center gap-3.5 rounded-xl px-3.5 py-3 text-sm ring-1 ring-border transition-colors hover:bg-accent"
             >
               <MessagesSquareIcon className="size-4 shrink-0 text-faint" />
-              <span className="min-w-0 flex-1 truncate font-medium @max-4xl:hidden">
+              <span className="min-w-0 flex-1 truncate font-medium">
                 {title}
               </span>
               {last_message && (
@@ -471,7 +471,9 @@ function Room({
           <div className="relative flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
             {inTab && (
               <p className="absolute left-1 flex max-w-[calc(50%-15rem)] items-baseline gap-2 text-[13.5px] @max-lg:hidden">
-                <span className="truncate font-medium">{meeting?.title}</span>
+                <span className="truncate font-medium @max-4xl:hidden">
+                  {meeting?.title}
+                </span>
                 <span className="text-muted-foreground tabular-nums">
                   {meeting && duration(now - meeting.started_at)}
                 </span>
