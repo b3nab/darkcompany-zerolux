@@ -559,15 +559,28 @@ async fn an_invited_agent_is_in_the_meetings_conversation_with_its_session() {
         .await;
     assert!(status.is_success(), "{status}");
 
-    // Only an agent is invited, and only by a person.
+    // A person is awaited until they come, and not again once they leave.
+    let person = kernel.owner().await;
+    let awaited = kernel
+        .post(
+            &format!("/meetings/{id}/invite"),
+            json!({ "actor_id": person }),
+        )
+        .await;
+    assert_eq!(awaited["meeting"]["invited"], json!([actor, person]));
+    kernel
+        .post(&format!("/meetings/{id}/join"), json!({}))
+        .await;
+    assert_eq!(kernel.meetings().await[0]["invited"], json!([actor]));
     let (status, _) = kernel
         .call(
             &format!("/meetings/{id}/invite"),
             None,
-            Some(json!({ "actor_id": kernel.owner().await })),
+            Some(json!({ "actor_id": "nobody" })),
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    // Only a person brings anyone in.
     let (status, _) = kernel
         .call(
             &format!("/meetings/{id}/invite"),

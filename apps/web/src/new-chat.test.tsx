@@ -51,7 +51,11 @@ afterAll(async () => {
 
 const actor = (id: string, kind: Actor["kind"]) =>
   ({ id, name: id, kind, archived: false }) as Actor;
-const actors = [actor("owner", "human"), actor("aspen", "agent")];
+const actors = [
+  actor("owner", "human"),
+  actor("maple", "human"),
+  actor("aspen", "agent"),
+];
 // Its only session is one its person stopped.
 const sessions = [
   { id: "s-aspen", actor_id: "aspen", status: "stopped", archived_at: null },
@@ -99,7 +103,10 @@ test("a chat takes its agents by who they are, a stopped one too: which session 
       hire={() => {}}
     />,
   );
-  await press('input[name="agent"]');
+  await press('[data-member="aspen"]');
+  await press('button[type="submit"]');
+  // With a person too it is a group, named by who is in it until it is given a name.
+  await press('[data-member="maple"]');
   await press('button[type="submit"]');
   await act(async () => root!.unmount());
   document.body.replaceChildren();
@@ -119,6 +126,12 @@ test("a chat takes its agents by who they are, a stopped one too: which session 
 
   expect(asked).toEqual([
     ["create", "dm", "aspen", [{ actor_id: "aspen" }]],
+    [
+      "create",
+      "group",
+      "maple, aspen",
+      [{ actor_id: "maple" }, { actor_id: "aspen" }],
+    ],
     ["add", "c-group", "aspen"],
   ]);
 });

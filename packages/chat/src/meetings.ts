@@ -21,7 +21,7 @@ export interface Meeting {
   ended_at: number | null;
   /** The actors in the room now. */
   participants: string[];
-  /** The agents brought in, in the room or not yet. */
+  /** The people and agents brought in: a person until they come, an agent for good. */
   invited: string[];
 }
 interface RoomAccess {

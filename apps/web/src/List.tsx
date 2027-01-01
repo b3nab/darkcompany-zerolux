@@ -634,7 +634,7 @@ export function List({
       {section.label}
       {section.folder && (
         <Link
-          to="/?new"
+          to="/new"
           aria-label={`New session in ${section.label}`}
           title="New session here"
           onClick={() =>

@@ -321,7 +321,7 @@ impl Meetings {
         last: i64,
         queue: &mut VecDeque<(String, String)>,
     ) -> i64 {
-        let invited = match self.0.store.invited(&meeting.id).await {
+        let invited = match self.0.store.invited_agents(&meeting.id).await {
             Ok(invited) => invited,
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), "A meeting's agents not read");
