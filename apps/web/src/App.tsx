@@ -21,7 +21,14 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import { BotIcon, PanelLeftIcon, UsersIcon } from "lucide-react";
+import {
+  BotIcon,
+  MessageSquarePlusIcon,
+  PanelLeftIcon,
+  PhoneIcon,
+  SquarePenIcon,
+  UsersIcon,
+} from "lucide-react";
 import {
   authorColor,
   agentBox,
@@ -39,6 +46,7 @@ import {
   useNativeSessions,
   useStorage,
   useUiPieces,
+  unreadIn,
 } from "@zerolux/chat";
 import type { Chat, Conversation } from "@zerolux/chat";
 import { activeActors, api, errorMessage } from "./api";
@@ -53,7 +61,9 @@ import { WindowControls } from "@/components/window-controls";
 import { cn } from "cn";
 import type { Actor, Workspace } from "./api";
 import {
+  appKeys,
   KeyboardShortcuts,
+  keyLabel,
   MenuButton,
   reportSections,
   RunCommand,
@@ -102,13 +112,13 @@ import { Deck, waitingFor } from "./Deck";
 import { NewWork } from "./Home";
 import { Flow } from "./Flow";
 import { SessionOutput, useWorkspaceChat } from "./session-output";
-import { List } from "./List";
+import { List, column as listColumn } from "./List";
 import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
 import { Rail } from "./Rail";
 import { BottomBar } from "./BottomBar";
 import { HomeBoard, writeOnHome } from "./HomeBoard";
-import { add, addressOf, frontOf, keyOf, pathOf } from "./browse";
+import { add, addressOf, frontOf, keyOf, pathOf, visit } from "./browse";
 import { tabLabels } from "./labels";
 import {
   TabPanes,
@@ -238,7 +248,26 @@ function Window({
   const [shortcuts, setShortcuts] = useState(false);
   // The box where work begins, over whatever page is shown.
   const [composing, setComposing] = useState(false);
-  const begin = () => (wide ? tabs.go((b) => add(b, "/")) : setComposing(true));
+  const begin = () => {
+    if (!wide) return setComposing(true);
+    // The page where a session begins: the one open already, with what was written in it.
+    tabs.go((b) =>
+      b.groups.flat().some((tab) => pathOf(tab) === "/new")
+        ? visit(b, "/new")
+        : add(b, "/new"),
+    );
+    setTimeout(
+      () =>
+        document
+          .querySelector<HTMLElement>(
+            "[role=tabpanel]:not([inert]) textarea[aria-label='What to do']",
+          )
+          ?.focus(),
+      60,
+    );
+  };
+  // One more of what the list holds.
+  const listing = listColumn.use();
   // Where the voice line goes: a line of its own, over the window's foot or, narrow, its list.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   const { pathname } = useLocation();
@@ -343,6 +372,28 @@ function Window({
   const { hosts } = computers;
   const hires = startsHere(hosts, me?.id, owns);
   const starts = startsAnywhere(hosts, me?.id, owns);
+  const beginning =
+    listing === "chats"
+      ? {
+          label: "New chat",
+          icon: MessageSquarePlusIcon,
+          keys: keyLabel(appKeys("Shift+N")),
+          run: () => void navigate("/chats/new"),
+        }
+      : listing === "meetings"
+        ? {
+            label: "New meeting",
+            icon: PhoneIcon,
+            run: () => void navigate("/meetings"),
+          }
+        : starts
+          ? {
+              label: "New session",
+              icon: SquarePenIcon,
+              keys: keyLabel(appKeys("I")),
+              run: begin,
+            }
+          : undefined;
   // The kernel's own computer, and whether other devices reach it: in the status bar.
   const own = hosts?.find((host) => host.here);
   const { network } = useHostNetwork(own?.id);
@@ -667,6 +718,33 @@ function Window({
           }
         />
         <Route
+          path="/new"
+          element={
+            starts ? (
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-[11vh] pb-10">
+                <div className="mx-auto w-full max-w-170">
+                  <h1 className="mb-4 text-[22px] font-medium tracking-[-0.01em]">
+                    New session
+                  </h1>
+                  <NewWork
+                    page
+                    chat={chat}
+                    actors={actors}
+                    hosts={hosts}
+                    owner={me}
+                    owns={owns}
+                    busy={busy}
+                    perform={perform}
+                    autoFocus
+                  />
+                </div>
+              </div>
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
+        <Route
           path="/chats"
           element={wide ? <Navigate to="/" replace /> : list}
         />
@@ -677,8 +755,13 @@ function Window({
               reading
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
-                <PageHead title="New chat" />
-                <Page>
+                {!wide && <PageHead title="New chat" />}
+                <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-[11vh] pb-10 max-md:pt-4">
+                  {wide && (
+                    <h1 className="mx-auto mb-7 w-full max-w-170 text-[22px] font-medium tracking-[-0.01em]">
+                      New chat
+                    </h1>
+                  )}
                   <NewConversation
                     chat={chat}
                     actors={actors}
@@ -688,7 +771,7 @@ function Window({
                     open={showChat}
                     hire={hire}
                   />
-                </Page>
+                </div>
               </div>
             )
           }
@@ -1072,6 +1155,19 @@ function Window({
                           <Rail
                             places={places}
                             waiting={waits.length}
+                            unread={
+                              index.conversations.filter(
+                                (c) =>
+                                  c.kind !== "thread" &&
+                                  c.kind !== "meeting" &&
+                                  unreadIn(c) > 0,
+                              ).length
+                            }
+                            live={live.length}
+                            open={!collapsed}
+                            showList={(shown) =>
+                              shown === collapsed && toggle()
+                            }
                             proposals={proposals}
                             inset={titleBar}
                             foot={foot}
@@ -1097,6 +1193,7 @@ function Window({
                                 workspace={workspace}
                                 inset={titleBar}
                                 close={toggle}
+                                begin={beginning}
                                 search={() => setMenu(true)}
                               />
                             </aside>
@@ -1138,6 +1235,17 @@ function Window({
                                       >
                                         <PanelLeftIcon />
                                       </Button>
+                                      {starts && (
+                                        <Button
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label="New session"
+                                          title={`New session  ${keyLabel(appKeys("I"))}`}
+                                          onClick={begin}
+                                        >
+                                          <SquarePenIcon />
+                                        </Button>
+                                      )}
                                     </span>
                                   )
                                 }

@@ -3,6 +3,7 @@ import { act, type ReactNode } from "react";
 import { testWindow } from "./test-window";
 import type { Chat, ChatSession, Conversation } from "@zerolux/chat";
 import type { Actor } from "./api";
+import type { Listed } from "./List";
 import type { Home, Item } from "./widgets";
 
 const browser = testWindow();
@@ -19,7 +20,7 @@ const {
   extensionsNotice,
   rowTime,
 } = await import("@zerolux/chat");
-const { List, Peek } = await import("./List");
+const { List, Peek, column: kept } = await import("./List");
 const { SessionOutput, useSessionIndex } = await import("./session-output");
 const { Deck } = await import("./Deck");
 const { last } = await import("./new-work");
@@ -44,6 +45,7 @@ afterEach(async () => {
   browser.happyDOM.setInnerWidth(1024);
   jest.useRealTimers();
   setKernelFetch(answer);
+  kept.set("sessions");
 });
 afterAll(async () => {
   MotionGlobalConfig.skipAnimations = skipAnimations;
@@ -156,15 +158,13 @@ const choose = async (at: number) => {
   );
   await click(document.querySelectorAll('[role="menuitem"]')[at]);
 };
-const kind = (at: number) =>
-  click(document.querySelectorAll('nav [role="radio"]')[at]);
 
 test("a session whose harness stopped is listed with the others, by its last work; those put away show only when asked", async () => {
   await list();
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
   await choose(1);
   expect(rows()).toEqual(["/console/put-away"]);
-  await kind(0);
+  await choose(1);
   expect(rows()).toEqual(["/console/running", "/console/stopped"]);
 });
 
@@ -183,7 +183,7 @@ test("listed by folder, each folder holds its sessions and starts a new one ther
   ]);
   const prior = last.current();
   await click(folders()[1]!.querySelector("a"));
-  expect(path()).toBe("/?new");
+  expect(path()).toBe("/new");
   expect(last.current().folder).toBe("/tmp/birch");
   last.set(prior);
 
@@ -191,7 +191,7 @@ test("listed by folder, each folder holds its sessions and starts a new one ther
   await show(null);
   await list();
   expect(folders()).toHaveLength(2);
-  await kind(0);
+  await choose(0);
   expect(folders()).toHaveLength(0);
 });
 
@@ -381,24 +381,30 @@ test("a request on the deck opens its conversation and its session", async () =>
   }
 });
 
-test("the list puts unread chats before sessions, filters out threads and opens beside without leaving", async () => {
+/** What the column lists, as the bar's buttons choose it. */
+const column = (listed: Listed) => act(async () => kept.set(listed));
+
+test("sessions, chats and meetings each have their list: no threads, no other kind, and a row opens beside without leaving", async () => {
   const opened: string[] = [];
+  const conversations = [
+    group,
+    { ...group, kind: "thread", id: "thread" },
+    { ...group, kind: "meeting", id: "past" },
+  ] as Conversation[];
   await list(
     sessions.map((session) => ({ ...session, seen_at: 300 })),
     [],
-    { conversations: [group, { ...group, kind: "thread", id: "thread" }] },
+    { conversations },
     (to) => opened.push(to),
   );
   const links = () =>
     [...document.querySelectorAll("nav a[data-row]")].map((link) =>
       link.getAttribute("href"),
     );
-  expect(links()).toEqual([
-    "/chats/group",
-    "/console/running",
-    "/console/stopped",
-  ]);
-  await kind(2);
+  expect(links()).toEqual(["/console/running", "/console/stopped"]);
+  await column("meetings");
+  expect(links()).toEqual(["/chats/past"]);
+  await column("chats");
   expect(links()).toEqual(["/chats/group"]);
   const link = document.querySelector("nav a[data-row]")!;
   await act(async () => {
@@ -414,20 +420,18 @@ test("the list puts unread chats before sessions, filters out threads and opens 
   expect(path()).toBe("/");
   await click(link);
   expect(path()).toBe("/chats/group");
-  await kind(0);
 });
 
-test("the list waits for the chat and room reads before deciding what belongs", async () => {
+test("the meetings wait for their rooms to be read before saying there are none, and a live one leads into its room", async () => {
   const pending = Promise.withResolvers<Response>();
   setKernelFetch(async (url) =>
     url.endsWith("/meetings") ? pending.promise : answer(),
   );
+  await column("meetings");
   await list([], [], { known: false });
   expect(document.querySelector("nav [role=status]")).not.toBeNull();
   expect(document.querySelector("nav p")).toBeNull();
   await list([], [], { conversations: [{ ...group, kind: "meeting" }] });
-  expect(document.querySelector("nav [role=status]")).not.toBeNull();
-  expect(document.querySelector("nav p")).toBeNull();
   await act(async () =>
     pending.resolve(
       Response.json({

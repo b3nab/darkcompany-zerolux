@@ -97,9 +97,8 @@ import { useMe } from "./AuthGate";
 import { ChatAbout } from "@/components/chat-about";
 import { LiveWork, WorkLine } from "@/components/chat-work";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { tile } from "./Home";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { MessageText } from "@/components/message-text";
 import { ActorMark, Eyebrow } from "@/components/presence";
@@ -1287,6 +1286,10 @@ export function AddAgent({
   );
 }
 
+/**
+ * A new chat, with people and agents alike: with one it is between the two, and the one there
+ * is already opens; with more it is a group, called as one likes or by who is in it.
+ */
 export function NewConversation({
   chat,
   actors,
@@ -1304,128 +1307,114 @@ export function NewConversation({
   open: (conversation: Conversation) => void;
   hire: () => void;
 }) {
-  const [kind, setKind] = useState<Conversation["kind"]>("dm");
   const [picked, setPicked] = useState<string[]>([]);
-  const [title, setTitle] = useKeptText("new-chat:title", "Team");
+  const [title, setTitle] = useKeptText("new-chat:name", "");
   const agents = agentsForChat(actors, chat.sessions);
-  const members = kind === "dm" ? picked.slice(0, 1) : picked;
-  const ready =
-    members.length > 0 && (kind === "dm" || title.trim().length > 0);
+  const people = actors.filter(
+    (one) => one.kind === "human" && !one.archived && one.id !== ownerId,
+  );
+  // Those picked that can still come: one may have left while the others were chosen.
+  const members = [...people, ...agents].filter((one) =>
+    picked.includes(one.id),
+  );
+  const group = members.length > 1;
+  const names = members.map((one) => one.name).join(", ");
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (!ready) return;
+    const [first] = members;
+    if (!first) return;
     const existing =
-      kind === "dm" && directChat(chat.conversations, ownerId, members[0]!);
+      !group && directChat(chat.conversations, ownerId, first.id);
     if (existing) return open(existing);
     await perform(async () => {
       const created = await chat.create(
-        kind,
-        kind === "dm"
-          ? (actors.find((a) => a.id === members[0])?.name ?? "Chat")
-          : title.trim(),
-        // Each enters with the session it works in: the kernel knows which.
-        members.map((actor_id) => ({ actor_id })),
+        group ? "group" : "dm",
+        group ? title.trim() || names : first.name,
+        // Each agent enters with the session it works in: the kernel knows which.
+        members.map(({ id }) => ({ actor_id: id })),
       );
-      setTitle("Team");
+      setTitle("");
       open(created);
     });
   }
 
-  if (agents.length === 0)
-    return (
-      <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
-        <CardContent>
-          <Button onClick={hire}>Hire an agent</Button>
-        </CardContent>
-      </Card>
+  const choose = (title: string, list: Actor[]) =>
+    list.length > 0 && (
+      <fieldset>
+        <legend className="mb-2.5 text-[13px] text-muted-foreground">
+          {title}
+        </legend>
+        <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-1">
+          {list.map((one) => {
+            const on = picked.includes(one.id);
+            return (
+              <button
+                key={one.id}
+                type="button"
+                data-member={one.id}
+                aria-pressed={on}
+                onClick={() =>
+                  setPicked(
+                    on
+                      ? picked.filter((id) => id !== one.id)
+                      : [...picked, one.id],
+                  )
+                }
+                className={cn(tile, "h-13 px-3")}
+              >
+                <ActorMark
+                  kind={one.kind}
+                  name={one.name}
+                  className="size-7 text-[12px]"
+                />
+                <span className="min-w-0 flex-1 truncate text-left">
+                  {one.name}
+                </span>
+                {on && <CheckIcon className="size-4 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      </fieldset>
     );
   return (
-    <Card className="mx-auto w-full max-w-xl border-0 bg-transparent py-0 shadow-none ring-0">
-      <CardContent>
-        <form className="flex flex-col gap-5" onSubmit={(e) => void submit(e)}>
-          <div
-            role="radiogroup"
-            aria-label="Chat type"
-            className="inline-flex w-fit gap-0.5 rounded-sm border bg-background p-0.5"
-          >
-            {(["dm", "group"] as const).map((k) => (
-              <label
-                key={k}
-                className="relative cursor-pointer rounded-[3px] px-3 py-1 text-[12.5px] font-medium text-muted-foreground has-checked:bg-secondary has-checked:text-foreground has-checked:shadow-[0_0_0_1px_var(--color-input)] has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
-              >
-                <input
-                  type="radio"
-                  name="kind"
-                  className="sr-only"
-                  checked={kind === k}
-                  onChange={() => setKind(k)}
-                />
-                {k === "dm" ? "One agent" : "Group"}
-              </label>
-            ))}
-          </div>
-          {kind === "group" && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="group-name">Group name</Label>
-              <Input
-                id="group-name"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Team"
-                required
-              />
-            </div>
-          )}
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-2 text-sm font-medium">
-              {kind === "dm" ? "Agent" : "Agents"}
-            </legend>
-            {agents.map((agent) => {
-              const checked = members.includes(agent.id);
-              return (
-                <div
-                  key={agent.id}
-                  className="flex flex-col gap-2 rounded-sm border p-3 has-checked:border-human/50 has-checked:bg-human/5"
-                >
-                  <label className="flex cursor-pointer items-center gap-2.5 text-sm">
-                    <input
-                      type={kind === "dm" ? "radio" : "checkbox"}
-                      name="agent"
-                      className="size-4 accent-primary"
-                      checked={checked}
-                      onChange={(e) =>
-                        setPicked(
-                          kind === "dm"
-                            ? [agent.id]
-                            : e.target.checked
-                              ? [...picked, agent.id]
-                              : picked.filter((id) => id !== agent.id),
-                        )
-                      }
-                    />
-                    <ActorMark
-                      kind="agent"
-                      name={agent.name}
-                      className="size-6 text-[10px]"
-                    />
-                    <span>{agent.name}</span>
-                  </label>
-                </div>
-              );
-            })}
-          </fieldset>
-          <Button
-            type="submit"
-            size="lg"
-            className="self-start"
-            disabled={busy || !ready}
-          >
-            Start chat
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+    <form
+      onSubmit={(e) => void submit(e)}
+      className="mx-auto flex w-full max-w-170 flex-col gap-7"
+    >
+      {choose("People", people)}
+      {choose("Agents", agents)}
+      {!agents.length && (
+        <Button
+          type="button"
+          variant="outline"
+          className="self-start"
+          onClick={hire}
+        >
+          New agent
+        </Button>
+      )}
+      {group && (
+        <label className="flex flex-col gap-2 text-[13px] text-muted-foreground">
+          Group name
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={names}
+            className="text-foreground"
+          />
+        </label>
+      )}
+      <Button
+        type="submit"
+        size="lg"
+        className="self-start"
+        disabled={busy || !members.length}
+      >
+        {group ? "Start a group" : "Start chat"}
+      </Button>
+    </form>
   );
 }
 

@@ -266,11 +266,13 @@ test("the kernel's notice that a meeting changed reads the list again, and so do
   expect(shown).toEqual([]);
 });
 
-test("the speaker's last words remain in their row after the live caption ends", async () => {
+test("words said in the room show with who said them, then go", async () => {
   kernel({ live: [meeting()] });
   await open("/meetings?room=m-1");
   jest.useFakeTimers();
   const room = rooms.at(-1)!;
+  const said = () => document.querySelector('[aria-live="polite"]')!;
+  expect(said().textContent).toBe("");
   // maple's words, sent by the kernel's own connection, tied to maple's microphone.
   await act(async () => {
     room.streams.get("lk.transcription")!(
@@ -284,25 +286,35 @@ test("the speaker's last words remain in their row after the live caption ends",
       { identity: "zerolux:listener" },
     );
   });
-  const caption = document.querySelector('li span[aria-live="polite"]')!;
-  expect(caption.closest("li")?.textContent).toContain("maple");
-  expect(caption.textContent).toBe("Ship it on Friday");
+  expect(said().textContent).toContain("maple");
+  expect(said().textContent).toContain("Ship it on Friday");
   await act(async () => jest.advanceTimersByTime(10_000));
-  expect(caption.getAttribute("aria-live")).toBe("off");
-  expect(caption.isConnected).toBe(true);
+  expect(said().textContent).toBe("");
 });
 
-test("only whoever started the meeting, or the workspace's owner, ends it", async () => {
-  kernel({ live: [meeting()] });
+/** Opens one of the room's menus or lists, as a pointer does. */
+async function press(selector: string) {
+  const trigger = document.querySelector<HTMLButtonElement>(selector)!;
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    trigger.click();
+  });
+  await settle();
+}
+
+test("one leaves at once, and only whoever started the meeting, or the workspace's owner, also ends it", async () => {
+  const calls = kernel({ live: [meeting()] });
   await open("/meetings?room=m-1", OWNER, false);
-  expect(document.querySelector("[data-end]")).toBeNull();
+  expect(document.querySelector("[data-more]")).toBeNull();
   await act(async () => root!.unmount());
   await open("/meetings?room=m-1", OWNER, true);
-  expect(document.querySelector("[data-end]")).not.toBeNull();
+  expect(document.querySelector("[data-more]")).not.toBeNull();
   await act(async () => root!.unmount());
-  const calls = kernel({ live: [meeting()] });
   await open("/meetings?room=m-1", MAPLE, false);
-  const end = document.querySelector<HTMLButtonElement>("[data-end]")!;
+  expect(document.querySelector("[data-end]")).toBeNull();
+  await press("[data-more]");
+  const end = document.querySelector<HTMLElement>('[role="menu"] [data-end]')!;
   await act(async () => end.click());
   await settle();
   expect(calls).toContain("POST /meetings/m-1/end");
@@ -311,34 +323,7 @@ test("only whoever started the meeting, or the workspace's owner, ends it", asyn
   expect(at).toBe("/chats/c-meeting");
 });
 
-test("on a narrow screen the end is behind the room's more menu, for the same people", async () => {
-  // What the "…" menu holds once opened.
-  const more = async () => {
-    const trigger = document.querySelector<HTMLButtonElement>("[data-more]")!;
-    await act(async () => {
-      trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-      trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      trigger.click();
-    });
-    await settle();
-    return document.querySelector<HTMLElement>('[role="menu"] [data-end]');
-  };
-  kernel({ live: [meeting()] });
-  await open("/meetings?room=m-1", OWNER, false);
-  expect(document.querySelector('[role="menu"]')).toBeNull();
-  expect(await more()).toBeNull();
-  expect(document.querySelector('[role="menu"]')).not.toBeNull();
-  await act(async () => root!.unmount());
-  const calls = kernel({ live: [meeting()] });
-  await open("/meetings?room=m-1", MAPLE, false);
-  const end = (await more())!;
-  await act(async () => end.click());
-  await settle();
-  expect(calls).toContain("POST /meetings/m-1/end");
-  expect(at).toBe("/chats/c-meeting");
-});
-
-test("choosing an agent to invite invites it and puts the choice away", async () => {
+test("choosing whom to invite, a person or an agent, invites them and puts the choice away", async () => {
   const calls = kernel({
     live: [meeting()],
     sessions: [{ id: "s-aspen", actor_id: ASPEN, status: "idle" }],
@@ -346,21 +331,15 @@ test("choosing an agent to invite invites it and puts the choice away", async ()
   await open("/meetings?room=m-1");
   const offered = () =>
     [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        '[data-slot="popover-content"] button',
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-slot="popover-content"] [data-invite]',
       ),
-    ].find((b) => b.textContent?.includes("aspen"));
-  const trigger = [
-    ...document.querySelectorAll<HTMLButtonElement>(
-      '[data-slot="popover-trigger"]',
-    ),
-  ].find((b) => b.querySelector("svg.lucide-bot"))!;
-  await act(async () => trigger.click());
-  await settle();
-  const choice = offered();
-  expect(choice).toBeDefined();
-  await act(async () => choice!.click());
-  await settle();
+    ].map((one) => one.dataset.invite);
+  await press('[data-slot="popover-trigger"]:has(svg.lucide-user-plus)');
+  // Those in the room already are not among them.
+  expect(offered()).toContain(ASPEN);
+  expect(offered()).not.toContain(OWNER);
+  await press(`[data-slot="popover-content"] [data-invite="${ASPEN}"]`);
   expect(calls).toContain("POST /meetings/m-1/invite");
   // Nothing of the choice stays over the room, not even what is left to choose.
   expect(document.querySelector('[data-slot="popover-content"]')).toBeNull();

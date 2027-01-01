@@ -312,7 +312,7 @@ test("a paused DM reaches its agent on resume and never shows IDs", () => {
   noUuids(html);
 });
 
-test("a new chat offers every hired agent that has a session, stopped or not, or sends the owner to hire one", () => {
+test("a new chat offers every agent that has a session, stopped or not", () => {
   const form = (sessions?: ChatSession[]) =>
     renderToStaticMarkup(
       <NewConversation
@@ -325,14 +325,15 @@ test("a new chat offers every hired agent that has a session, stopped or not, or
         hire={() => {}}
       />,
     );
-  const offered = (html: string) => html.match(/name="agent"/g)?.length ?? 0;
+  const offered = (html: string) =>
+    html.split(`data-member="${ASPEN}"`).length - 1;
   // None chosen yet: it cannot start.
   expect(form()).toMatch(/<button[^>]*disabled=""[^>]*>/);
   // Its only session stopped, an agent enters a chat as any other: nothing names sessions.
   const stopped = form([session("s-aspen", ASPEN, "stopped")]);
   expect(offered(stopped)).toBe(1);
   expect(stopped).not.toContain("<select");
-  // One whose sessions are all put away has none to enter with; with none, there is no form.
+  // One whose sessions are all put away has none to enter with.
   expect(
     offered(
       form([{ ...session("s-aspen", ASPEN, "stopped"), archived_at: 1 }]),

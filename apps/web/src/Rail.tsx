@@ -1,9 +1,20 @@
 import { Fragment, useCallback, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { BlocksIcon, EllipsisIcon, PlusIcon } from "lucide-react";
+import {
+  BlocksIcon,
+  EllipsisIcon,
+  MessagesSquareIcon,
+  PhoneIcon,
+  PlusIcon,
+  SquareTerminalIcon,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { column } from "./List";
+import type { Listed } from "./List";
 import { windowDragProps } from "./desktop";
 import { MenuButton } from "./app-menu";
+import { cn } from "cn";
 import { useHere, WorkspaceMark } from "./instance";
 import { WithMenu } from "./native-menus";
 import type { PlaceAt } from "./Side";
@@ -96,6 +107,13 @@ function MorePlaces({
 const item =
   "relative flex h-13 w-14 shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[10.5px] tracking-[-0.01em] leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground/9 aria-[current=page]:text-foreground aria-expanded:bg-accent [&>svg]:size-5 [&>svg]:stroke-[1.6]";
 
+/** What the column beside the pages can list, each with its own button. */
+const lists: [Listed, string, LucideIcon][] = [
+  ["sessions", "Sessions", SquareTerminalIcon],
+  ["chats", "Chats", MessagesSquareIcon],
+  ["meetings", "Meetings", PhoneIcon],
+];
+
 /**
  * A bar of its own for where one can go: the workspaces, their places and the person. It stays
  * when the list is hidden, and leaves the list the whole height.
@@ -103,12 +121,23 @@ const item =
 export function Rail({
   places,
   waiting,
+  unread,
+  live,
+  open,
+  showList,
   proposals,
   inset,
   foot,
 }: {
   places: PlaceAt[];
   waiting: number;
+  /** The chats with something new, and the meetings going on. */
+  unread: number;
+  live: number;
+  /** The list stands beside the pages. */
+  open: boolean;
+  /** Shows the list, or puts it away when it is the one shown. */
+  showList: (shown: boolean) => void;
   /** What agents and people propose, not looked at yet. */
   proposals: number;
   /** The system's window buttons lie over its start. */
@@ -126,8 +155,32 @@ export function Rail({
     seen.observe(el);
     return () => seen.disconnect();
   }, []);
-  const { shown, more } = usePlacesShown(places, room);
+  // The lists stand first, whatever the room.
+  const { shown, more } = usePlacesShown(places, room - lists.length);
+  const listed = column.use();
   const choices = useChoices().flatMap((group) => group.choices);
+  const placeButton = (place: PlaceAt) => {
+    const { to, label, icon: Icon } = place;
+    return (
+      <WithMenu
+        key={to}
+        entries={placeMenu(place)}
+        render={<NavLink to={to} end={to === "/"} className={item} />}
+      >
+        <Icon aria-hidden />
+        <span className="max-w-full truncate">{label}</span>
+        {to === "/" && waiting > 0 && (
+          <span
+            role="img"
+            aria-label={`${waiting} waiting for you`}
+            className="absolute top-1 right-2 rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold text-attention tabular-nums"
+          >
+            {waiting}
+          </span>
+        )}
+      </WithMenu>
+    );
+  };
   return (
     <div
       className="relative z-20 flex w-(--rail) shrink-0 flex-col items-center border-r bg-sidebar pb-2"
@@ -186,30 +239,49 @@ export function Rail({
       <nav
         ref={measure}
         aria-label="Places"
-        className="flex min-h-0 flex-1 flex-col items-center gap-0.5 overflow-hidden"
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-hidden"
       >
-        {shown.map((place) => {
-          const { to, label, icon: Icon } = place;
+        {shown.slice(0, 1).map(placeButton)}
+        {lists.map(([id, label, Icon]) => {
+          const on = open && listed === id;
+          const count = id === "chats" ? unread : id === "meetings" ? live : 0;
           return (
-            <WithMenu
-              key={to}
-              entries={placeMenu(place)}
-              render={<NavLink to={to} end={to === "/"} className={item} />}
+            <button
+              key={id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => {
+                column.set(id);
+                showList(!on);
+              }}
+              className={cn(
+                item,
+                "aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:before:absolute aria-pressed:before:inset-y-2 aria-pressed:before:-left-1 aria-pressed:before:w-[3px] aria-pressed:before:rounded-r-full aria-pressed:before:bg-foreground",
+              )}
             >
               <Icon aria-hidden />
-              <span className="max-w-full truncate">{label}</span>
-              {to === "/" && waiting > 0 && (
+              {label}
+              {count > 0 && (
                 <span
                   role="img"
-                  aria-label={`${waiting} waiting for you`}
-                  className="absolute top-1 right-2 rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold text-attention tabular-nums"
+                  aria-label={
+                    id === "chats"
+                      ? `${count} with something new`
+                      : `${count} live`
+                  }
+                  className={cn(
+                    "absolute top-1 right-2 rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold tabular-nums",
+                    id === "chats" ? "text-attention" : "text-agent-foreground",
+                  )}
                 >
-                  {waiting}
+                  {count}
                 </span>
               )}
-            </WithMenu>
+            </button>
           );
         })}
+        <span aria-hidden className="my-1.5 h-px w-8 shrink-0 bg-border" />
+        {shown.slice(1).map(placeButton)}
         {more.length > 0 && (
           <MorePlaces more={more} side="right">
             <button type="button" className={item}>

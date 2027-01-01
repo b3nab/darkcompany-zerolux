@@ -3,7 +3,7 @@
 //! person is left. Agents take part with their own sessions, as members of its conversation.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -270,12 +270,20 @@ impl Store {
             self.conversation_event(&tx, "conversation.changed", &row.conversation_id, json!({}))
                 .await?;
         }
+        // Invited, they came: one who leaves is not awaited again.
+        meeting_invites::Entity::delete_many()
+            .filter(meeting_invites::Column::WorkspaceId.eq(&self.workspace))
+            .filter(meeting_invites::Column::MeetingId.eq(id))
+            .filter(meeting_invites::Column::ActorId.eq(who.actor()?))
+            .exec(&tx)
+            .await?;
         tx.commit().await?;
         Ok(row.room)
     }
 
-    /// A person brings an agent into a live meeting: the agent joins its conversation with
-    /// the session a chat message would reach, as in a group, and hears and answers there.
+    /// A person brings someone into a live meeting, a person or an agent: they join its
+    /// conversation, so it is among theirs at once. An agent comes with the session a chat
+    /// message would reach, as in a group, and hears and answers there.
     pub(crate) async fn invite_to_meeting(
         &self,
         who: &ChatIdentity,
@@ -285,13 +293,12 @@ impl Store {
         let tx = self.write().await?;
         self.person_in(&tx, who).await?;
         let row = self.live_row_in(&tx, id).await?;
-        let agent = actors::Entity::find_by_id(self.key(actor_id))
-            .filter(actors::Column::Kind.eq("agent"))
+        let someone = actors::Entity::find_by_id(self.key(actor_id))
             .filter(actors::Column::Archived.eq(false))
             .one(&tx)
             .await?;
-        if agent.is_none() {
-            return Err(Error::Invalid("Choose an agent".into()));
+        if someone.is_none() {
+            return Err(Error::Invalid("Choose a person or an agent".into()));
         }
         let member = conversation_members::Entity::find_by_id((
             self.workspace.clone(),
@@ -377,9 +384,22 @@ impl Store {
 
 impl Store {
     /// The agents brought into a meeting.
-    async fn invited(&self, id: &str) -> Result<Vec<String>> {
+    async fn invited_agents(&self, id: &str) -> Result<Vec<String>> {
         let row = self.meeting_row_in(&self.db, id).await?;
-        Ok(self.record_in(&self.db, row).await?.invited)
+        let invited = self.record_in(&self.db, row).await?.invited;
+        let agents: HashSet<String> = actors::Entity::find()
+            .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+            .filter(actors::Column::Kind.eq("agent"))
+            .filter(actors::Column::Id.is_in(&invited))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|agent| agent.id)
+            .collect();
+        Ok(invited
+            .into_iter()
+            .filter(|one| agents.contains(one))
+            .collect())
     }
 
     /// The last message of a conversation now, by its number.

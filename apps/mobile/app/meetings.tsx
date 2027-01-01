@@ -80,6 +80,9 @@ export default function Meetings() {
     <Room
       meetingId={roomId}
       meetings={meetings}
+      people={activeActors(workspace?.actors ?? []).filter(
+        (a) => a.kind === "human" && a.id !== me?.id,
+      )}
       agents={activeActors(workspace?.actors ?? []).filter(
         (a) => a.kind === "agent" && liveSessions(chat.sessions, a.id).length,
       )}
@@ -256,6 +259,7 @@ function Lobby({
 function Room({
   meetingId,
   meetings,
+  people,
   agents,
   actor,
   ends,
@@ -265,6 +269,8 @@ function Room({
 }: {
   meetingId: string;
   meetings: MeetingList;
+  /** Who can be brought in. */
+  people: Actor[];
   agents: Actor[];
   actor: (id: string) => Actor | undefined;
   /** The person ends this meeting for everyone. */
@@ -307,7 +313,7 @@ function Room({
   const inRoom = new Set(room.seats.map((s) => s.actorId));
   // Brought in and not in the room yet: shown apart from those who are.
   const invited = (meeting?.invited ?? []).filter((id) => !inRoom.has(id));
-  const invitable = agents.filter(
+  const invitable = [...people, ...agents].filter(
     (a) => !inRoom.has(a.id) && !meeting?.invited.includes(a.id),
   );
   return (
@@ -375,7 +381,7 @@ function Room({
                   onPress: () => void room.setHand(!room.hand),
                 },
                 {
-                  title: "Invite agent",
+                  title: "Invite",
                   disabled: !room.live,
                   onPress: () => setInviting(!inviting),
                 },
@@ -411,14 +417,12 @@ function Room({
                 }}
                 className="flex-row items-center gap-2.5 rounded-lg py-2 active:bg-accent"
               >
-                <ActorMark kind="agent" name={agent.name} size="sm" />
+                <ActorMark kind={agent.kind} name={agent.name} size="sm" />
                 <Text className="text-[15px] font-medium">{agent.name}</Text>
               </Pressable>
             ))}
             {invitable.length === 0 && (
-              <Text className="py-1 text-[15px]">
-                No other agent is connected.
-              </Text>
+              <Text className="py-1 text-[15px]">Everyone is here.</Text>
             )}
           </View>
         )}
@@ -464,7 +468,7 @@ function Subtitles({
   );
 }
 
-/** An agent brought into the meeting that is not in the room yet. */
+/** Someone brought into the meeting that is not in the room yet. */
 function Invited({ actor }: { actor?: Actor }) {
   return (
     <View
@@ -472,7 +476,11 @@ function Invited({ actor }: { actor?: Actor }) {
       style={{ width: "48.5%", aspectRatio: 3 / 4 }}
     >
       <View className="flex-1 items-center justify-center opacity-60">
-        <ActorMark kind="agent" name={actor?.name ?? "?"} size="lg" />
+        <ActorMark
+          kind={actor?.kind === "human" ? "human" : "agent"}
+          name={actor?.name ?? "?"}
+          size="lg"
+        />
       </View>
       <View className="absolute bottom-3 start-3 max-w-[85%] flex-row items-center gap-1.5 rounded-full bg-background/75 px-2.5 py-1">
         <Text numberOfLines={1} className="text-[13.5px] font-medium">

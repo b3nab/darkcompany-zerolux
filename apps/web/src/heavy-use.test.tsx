@@ -206,7 +206,7 @@ test("a busy home follows a single stream without redrawing unrelated surfaces",
     const widget = (id: string) =>
       working().querySelector(`a[href="/console/${id}"]`)?.textContent;
     expect(first()).toBe("/console/s0");
-    expect(document.querySelectorAll("a[data-row]")).toHaveLength(460);
+    expect(document.querySelectorAll("a[data-row]")).toHaveLength(400);
     expect(document.querySelector('[data-tab="Task 1"]')).not.toBeNull();
     expect(working().querySelectorAll('a[href^="/console/"]')).toHaveLength(20);
     listRenders.mockClear();

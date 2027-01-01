@@ -9,6 +9,7 @@ import {
   MessageSquarePlusIcon,
   PhoneIcon,
   SettingsIcon,
+  SquarePenIcon,
   UsersIcon,
 } from "lucide-react";
 import {
@@ -166,6 +167,7 @@ export function tabLabels({
       return plain(<ChartNoAxesColumnIcon />, "Plans and usage");
     if (first === "extensions") return plain(<BlocksIcon />, "Extensions");
     if (page === "/") return plain(<HouseIcon />, "Home");
+    if (first === "new") return plain(<SquarePenIcon />, "New session");
     if (first === "approvals") return plain(<HandIcon />, "For you");
     const place = places.find(({ to }) => to === page);
     if (place) {
