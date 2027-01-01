@@ -91,6 +91,19 @@ const view = stored<View>(
     (kept as View).kind in kinds &&
     typeof (kept as View).folders === "boolean",
 );
+/** What the column beside the pages lists: one thing at a time, chosen from the bar. */
+export type Listed = "sessions" | "chats" | "meetings";
+export const column = stored<Listed>(
+  "zerolux-column",
+  "sessions",
+  (kept): kept is Listed =>
+    kept === "sessions" || kept === "chats" || kept === "meetings",
+);
+const titles: Record<Listed, string> = {
+  sessions: "Sessions",
+  chats: "Chats",
+  meetings: "Meetings",
+};
 /** The sessions whose own started ones show under them. */
 const unfolded = stored<string[]>(
   "zerolux-list-open",
@@ -99,8 +112,14 @@ const unfolded = stored<string[]>(
     Array.isArray(kept) && kept.every((one) => typeof one === "string"),
 );
 
-type Group = "pinned" | "you" | "working" | ReturnType<typeof dayGroup>;
+type Group =
+  | "live"
+  | "pinned"
+  | "you"
+  | "working"
+  | ReturnType<typeof dayGroup>;
 const groups: Record<Group, string> = {
+  live: "Live now",
   you: "For you",
   pinned: "Pinned",
   working: "Working",
@@ -173,11 +192,15 @@ export function List({
   beside: (path: string) => void;
 }) {
   const { me } = useMe(actors);
-  const { kind, folders } = view.use();
-  const [archived, setArchived] = useState(false);
+  const narrow = !useMedia(MD);
+  const kept = view.use();
+  const shownNow = column.use();
+  const kind = narrow ? kept.kind : shownNow;
+  const folders = kept.folders && kind !== "chats" && kind !== "meetings";
+  const [archivedOn, setArchived] = useState(false);
+  const archived = archivedOn && kind !== "chats" && kind !== "meetings";
   const opened = unfolded.use();
   const density = useDensity();
-  const narrow = !useMedia(MD);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { meetings: live, loaded, error } = useMeetings(true);
@@ -194,7 +217,7 @@ export function List({
     (s) => !!s.archived_at === archived,
   );
   const listed =
-    kind === "chats"
+    kind === "chats" || kind === "meetings"
       ? []
       : consoleRows({
           sessions: mine,
@@ -339,14 +362,17 @@ export function List({
 
   const showChats = kind !== "sessions" && !archived && !folders;
   const chats =
-    // A meeting belongs here only while its room is live.
+    // Among the rest a meeting belongs only while its room is live; on its own, it stays.
     !showChats
       ? []
       : chat.conversations
           .filter(
             (c) =>
               c.kind !== "thread" &&
-              (c.kind !== "meeting" || live.some((m) => m.chat_id === c.id)),
+              (kind === "meetings"
+                ? c.kind === "meeting"
+                : c.kind !== "meeting" ||
+                  (kind === "all" && live.some((m) => m.chat_id === c.id))),
           )
           .map((c): Row => {
             const meeting = liveMeeting(live, c.id);
@@ -381,7 +407,11 @@ export function List({
               ),
               to: meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`,
               group:
-                meeting || unread > 0 ? "you" : dayGroup(said || undefined),
+                meeting && kind === "meetings"
+                  ? "live"
+                  : meeting || unread > 0
+                    ? "you"
+                    : dayGroup(said || undefined),
               at,
               depth: 0,
               mark: (
@@ -451,8 +481,7 @@ export function List({
     held.current = { key: here.key, group: here.group };
   if (!here) held.current = undefined;
   const tops: Row[] = [];
-  const byFolder =
-    folders && kind !== "chats" ? new Map<string, Row[]>() : undefined;
+  const byFolder = folders ? new Map<string, Row[]>() : undefined;
   for (const row of rows) {
     if (row.depth) {
       (tops.at(-1)!.under ??= []).push(row);
@@ -533,7 +562,7 @@ export function List({
         value,
         label: kinds[value],
       }))}
-      value={kind}
+      value={kept.kind}
       onChange={(value) => {
         setArchived(false);
         view.set({
@@ -566,7 +595,10 @@ export function List({
       <DropdownMenuContent align="end" className="w-48">
         <DropdownMenuItem
           onClick={() =>
-            view.set({ kind: folders ? kind : "sessions", folders: !folders })
+            view.set({
+              kind: narrow && !folders ? "sessions" : kept.kind,
+              folders: !folders,
+            })
           }
         >
           <FolderIcon />
@@ -575,7 +607,10 @@ export function List({
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => {
-            view.set({ kind: "sessions", folders: false });
+            view.set({
+              kind: narrow ? "sessions" : kept.kind,
+              folders: false,
+            });
             setArchived(!archived);
           }}
         >
@@ -620,7 +655,8 @@ export function List({
     !loaded &&
     !error &&
     chat.conversations.some((c) => c.kind === "meeting");
-  const readingSessions = !archived && kind !== "chats" && !natives;
+  const readingSessions =
+    !archived && kind !== "chats" && kind !== "meetings" && !natives;
   const nothing =
     !sections.length &&
     (!chat.known || readingSessions || readingRooms ? (
@@ -673,9 +709,9 @@ export function List({
         className="relative min-h-full w-(--list,100%) pb-6"
       >
         <div className="sticky top-0 z-10 flex h-10 items-end">
-          <span className="flex h-full w-full shrink-0 items-center justify-between gap-1 bg-sidebar pr-2 pl-2.5">
-            {kindsBar}
-            {pick}
+          <span className="flex h-full w-full shrink-0 items-center justify-between gap-1 bg-sidebar pr-2 pl-5">
+            <h1 className="text-[14px] font-medium">{titles[shownNow]}</h1>
+            {shownNow === "sessions" && pick}
           </span>
         </div>
         {items.map((item, i) => (

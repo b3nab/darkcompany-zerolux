@@ -21,7 +21,14 @@ import {
   useNavigate,
   useParams,
 } from "react-router";
-import { BotIcon, PanelLeftIcon, SquarePenIcon, UsersIcon } from "lucide-react";
+import {
+  BotIcon,
+  MessageSquarePlusIcon,
+  PanelLeftIcon,
+  PhoneIcon,
+  SquarePenIcon,
+  UsersIcon,
+} from "lucide-react";
 import {
   authorColor,
   agentBox,
@@ -39,6 +46,7 @@ import {
   useNativeSessions,
   useStorage,
   useUiPieces,
+  unreadIn,
 } from "@zerolux/chat";
 import type { Chat, Conversation } from "@zerolux/chat";
 import { activeActors, api, errorMessage } from "./api";
@@ -104,7 +112,7 @@ import { Deck, waitingFor } from "./Deck";
 import { NewWork } from "./Home";
 import { Flow } from "./Flow";
 import { SessionOutput, useWorkspaceChat } from "./session-output";
-import { List } from "./List";
+import { List, column as listColumn } from "./List";
 import { NarrowPage, PageHead } from "./panes";
 import { BarHead } from "./Bar";
 import { Rail } from "./Rail";
@@ -258,6 +266,8 @@ function Window({
       60,
     );
   };
+  // One more of what the list holds.
+  const listing = listColumn.use();
   // Where the voice line goes: a line of its own, over the window's foot or, narrow, its list.
   const [voiceSlot, setVoiceSlot] = useState<HTMLDivElement | null>(null);
   const { pathname } = useLocation();
@@ -362,6 +372,28 @@ function Window({
   const { hosts } = computers;
   const hires = startsHere(hosts, me?.id, owns);
   const starts = startsAnywhere(hosts, me?.id, owns);
+  const beginning =
+    listing === "chats"
+      ? {
+          label: "New chat",
+          icon: MessageSquarePlusIcon,
+          keys: keyLabel(appKeys("Shift+N")),
+          run: () => void navigate("/chats/new"),
+        }
+      : listing === "meetings"
+        ? {
+            label: "New meeting",
+            icon: PhoneIcon,
+            run: () => void navigate("/meetings"),
+          }
+        : starts
+          ? {
+              label: "New session",
+              icon: SquarePenIcon,
+              keys: keyLabel(appKeys("I")),
+              run: begin,
+            }
+          : undefined;
   // The kernel's own computer, and whether other devices reach it: in the status bar.
   const own = hosts?.find((host) => host.here);
   const { network } = useHostNetwork(own?.id);
@@ -1118,6 +1150,19 @@ function Window({
                           <Rail
                             places={places}
                             waiting={waits.length}
+                            unread={
+                              index.conversations.filter(
+                                (c) =>
+                                  c.kind !== "thread" &&
+                                  c.kind !== "meeting" &&
+                                  unreadIn(c) > 0,
+                              ).length
+                            }
+                            live={live.length}
+                            open={!collapsed}
+                            showList={(shown) =>
+                              shown === collapsed && toggle()
+                            }
                             proposals={proposals}
                             inset={titleBar}
                             foot={foot}
@@ -1143,7 +1188,7 @@ function Window({
                                 workspace={workspace}
                                 inset={titleBar}
                                 close={toggle}
-                                begin={starts ? begin : undefined}
+                                begin={beginning}
                                 search={() => setMenu(true)}
                               />
                             </aside>

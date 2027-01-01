@@ -1,5 +1,6 @@
 import type { Ref } from "react";
-import { PanelLeftIcon, SearchIcon, SquarePenIcon } from "lucide-react";
+import { PanelLeftIcon, SearchIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "cn";
 import type { Workspace } from "./api";
 import { appKeys, keyLabel } from "./app-menu";
@@ -21,8 +22,8 @@ export function BarHead({
   /** The system's window buttons lie over its start. */
   inset: boolean;
   close: () => void;
-  /** Starts a session, for who may. */
-  begin?: () => void;
+  /** Begins one more of what the list holds, for who may. */
+  begin?: { label: string; icon: LucideIcon; keys?: string; run: () => void };
   search: () => void;
 }) {
   return (
@@ -52,17 +53,19 @@ export function BarHead({
         {begin && (
           <button
             type="button"
-            onClick={begin}
+            onClick={begin.run}
             className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-[13.5px] transition-colors hover:bg-accent"
           >
-            <SquarePenIcon
+            <begin.icon
               aria-hidden
               className="size-4 shrink-0 text-muted-foreground"
             />
-            New session
-            <kbd className="ml-auto font-sans text-[12px] text-faint">
-              {keyLabel(appKeys("I"))}
-            </kbd>
+            {begin.label}
+            {begin.keys && (
+              <kbd className="ml-auto font-sans text-[12px] text-faint">
+                {begin.keys}
+              </kbd>
+            )}
           </button>
         )}
         <button

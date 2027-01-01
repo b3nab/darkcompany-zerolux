@@ -875,6 +875,22 @@ export class Kernel {
       [[10, "nabu", "I put the date in the page while you talk."]],
       { parent_id: null },
     );
+    chat(
+      "meet-weekly",
+      "meeting",
+      "Weekly sync",
+      ["ben", "marta", "luca", "zero"],
+      [[26 * 60, "zero", "The three things we agreed on are in Tasks."]],
+      { parent_id: null },
+    );
+    chat(
+      "meet-store",
+      "meeting",
+      "Store launch",
+      ["ben", "luca", "nabu"],
+      [[3 * 24 * 60, "luca", "Thanks, I'll send the photos tonight."]],
+      { parent_id: null },
+    );
     const others = Number(asked.get("people") ?? 4) - 1;
     this.meetings = [
       {
