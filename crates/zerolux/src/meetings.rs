@@ -943,7 +943,7 @@ impl Meetings {
         let audio = base64::engine::general_purpose::STANDARD.encode(hearing::wav(&samples));
         let seconds = samples.len() as f64 / f64::from(hearing::RATE);
         let mut input = json!({ "audio": audio });
-        let told = language.told(seconds, Instant::now()).map(str::to_owned);
+        let told = language.told().map(str::to_owned);
         if let Some(told) = &told {
             input["language"] = json!(told);
         }
@@ -957,10 +957,9 @@ impl Meetings {
             return Ok(None);
         }
         if let Some(code) = heard["language"].as_str() {
-            if told.is_none() {
-                language.heard(code, seconds, Instant::now());
-            }
-            *meeting.heard.lock().expect("heard") = Some(told.unwrap_or_else(|| code.to_owned()));
+            language.heard(code, seconds);
+            let speaks = language.told().unwrap_or(code);
+            *meeting.heard.lock().expect("heard") = Some(speaks.to_owned());
         }
         // Words take the floor from the agent who speaks; one only followed goes on.
         if sound.over_agent && floor::nods(text) {

@@ -103,17 +103,16 @@ impl Turn {
     }
 }
 
-/// How much is said, in seconds, for the language it is heard in to be sure; and how often it
-/// is heard anew, for who changes it.
+/// How much is said, in seconds, for the language it is heard in to be sure.
 const SURE: f64 = 3.0;
-const ANEW: Duration = Duration::from_secs(60);
 
 /// The language a person speaks. In a word or two a model only guesses one, and writes them in
 /// it: it is told the one they speak.
 #[derive(Default)]
 pub struct Language {
     code: Option<String>,
-    heard: Option<Instant>,
+    /// Another one heard the last time they spoke at length.
+    other: Option<String>,
 }
 
 impl Language {
@@ -121,21 +120,29 @@ impl Language {
     pub fn of(code: Option<&str>) -> Self {
         Self {
             code: code.map(str::to_owned),
-            heard: None,
+            other: None,
         }
     }
 
-    /// The language to write a phrase of `seconds` in; none, to hear which it is.
-    pub fn told(&self, seconds: f64, now: Instant) -> Option<&str> {
-        let anew = self.heard.is_none_or(|heard| now - heard > ANEW);
-        self.code.as_deref().filter(|_| seconds < SURE || !anew)
+    /// The language to write what they say in; none, to hear which it is.
+    pub fn told(&self) -> Option<&str> {
+        self.code.as_deref()
     }
 
-    /// A phrase was heard in a language, without being told one.
-    pub fn heard(&mut self, code: &str, seconds: f64, now: Instant) {
-        if seconds >= SURE {
+    /// What they said in `seconds` was heard in a language. Another one than theirs, twice in a
+    /// row, is the one they speak now: once, it was a voice heard badly.
+    pub fn heard(&mut self, code: &str, seconds: f64) {
+        if seconds < SURE {
+            return;
+        }
+        let known = self.code.as_deref();
+        if known == Some(code) {
+            self.other = None;
+        } else if known.is_none() || self.other.as_deref() == Some(code) {
             self.code = Some(code.to_owned());
-            self.heard = Some(now);
+            self.other = None;
+        } else {
+            self.other = Some(code.to_owned());
         }
     }
 }
@@ -203,19 +210,22 @@ mod tests {
     }
 
     #[test]
-    fn a_word_is_written_in_the_language_one_speaks_and_a_long_phrase_may_change_it() {
-        let start = Instant::now();
-        let mut language = Language::of(Some("it"));
-        assert_eq!(language.told(0.4, start), Some("it"));
-        // The first long one is heard for what it is; a short one's guess changes nothing.
-        assert_eq!(language.told(5.0, start), None);
-        language.heard("he", 0.8, start);
-        assert_eq!(language.told(0.8, start), Some("it"));
-        language.heard("en", 5.0, start);
-        assert_eq!(language.told(0.4, start), Some("en"));
-        assert_eq!(language.told(5.0, start + MS(30_000)), Some("en"));
-        assert_eq!(language.told(5.0, start + MS(61_000)), None);
-        // Nothing known, nothing told.
-        assert_eq!(Language::of(None).told(0.4, start), None);
+    fn a_word_is_written_in_the_language_one_speaks_and_only_speaking_another_changes_it() {
+        // The first thing said at length tells it; a word's guess does not.
+        let mut language = Language::of(None);
+        language.heard("he", 0.8);
+        assert_eq!(language.told(), None);
+        language.heard("it", 4.0);
+        assert_eq!(language.told(), Some("it"));
+        // Heard badly once, they still speak theirs.
+        language.heard("pt", 5.0);
+        language.heard("it", 5.0);
+        language.heard("pt", 5.0);
+        assert_eq!(language.told(), Some("it"));
+        language.heard("en", 5.0);
+        language.heard("en", 0.5);
+        assert_eq!(language.told(), Some("it"));
+        language.heard("en", 5.0);
+        assert_eq!(language.told(), Some("en"));
     }
 }

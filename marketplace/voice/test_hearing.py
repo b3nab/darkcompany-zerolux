@@ -290,7 +290,9 @@ class Keeping(unittest.TestCase):
         self.ears = Ears(self.root, self.downloads, Runtimes(self.downloads, "macos-aarch64", ["metal", "cpu"]),
                          clock=lambda: self.now[0],
                          engines={"whisper.cpp": lambda backend: Fake(backend, self.fails),
-                                  "parakeet": lambda backend: Fake(backend)})
+                                  "parakeet": lambda backend: Fake(backend),
+                                  "faster-whisper": lambda backend: Fake(backend),
+                                  "transcribe.cpp": lambda backend: Fake(backend)})
         self.ears.backend = lambda engine: "metal" if engine == "whisper.cpp" else "cpu"
 
     def tearDown(self):
@@ -323,6 +325,71 @@ class Keeping(unittest.TestCase):
         self.assertEqual(self.ears.hear(SPEECH, [], spoken="tlh")["language"], "it")
         self.ears.configure(Config("whisper.cpp", "whisper.cpp/small", "fr"))
         self.assertEqual(self.ears.hear(SPEECH, [], spoken="en")["language"], "fr")
+
+    def few(self) -> Model:
+        """The model chosen for every computer, which writes a few languages."""
+        self.ears.configure(self.ears.default())
+        return catalog.model(self.ears.config.model)
+
+    def test_the_first_choice_is_the_same_on_every_computer_and_writes_its_languages_alone(self):
+        for platform, backends in (("windows-x86_64", ["cpu"]), ("linux-x86_64", ["cuda", "cpu"])):
+            ears = Ears(self.root, self.downloads, Runtimes(self.downloads, platform, backends))
+            self.assertEqual(ears.default(), self.ears.default())
+        model = self.few()
+        self.have(model.id)
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["language"], "it")
+        # One it does not write is Whisper's, which comes the first time it is asked for.
+        self.downloads.start = Mock()
+        with self.assertRaises(EngineError):
+            self.ears.hear(SPEECH, [], spoken="ru")
+        whisper = catalog.model(self.ears.whisper().model)
+        self.assertEqual(self.downloads.start.call_args.args[0], whisper.id)
+        self.have(whisper.id)
+        Fake.loads = []
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="ru")["language"], "ru")
+        self.assertEqual([folder for folder, _ in Fake.loads], [whisper.id.split("/")[1]])
+        # Both stay loaded, for a meeting where both are spoken, and both go at rest.
+        self.ears.hear(SPEECH, [], spoken="it")
+        self.assertEqual(len(Fake.loads), 1)
+        self.now[0] = 60 * 60
+        self.ears.idle()
+        self.assertEqual([what for what, _ in Fake.loads[1:]], ["unloaded", "unloaded"])
+
+    def test_until_it_has_come_what_is_here_already_hears(self):
+        self.few()
+        with self.assertRaises(EngineError):
+            self.ears.hear(SPEECH, [])
+        whisper = self.have(self.ears.whisper().model)
+        self.ears.warm()
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["text"], "aspen")
+        self.assertEqual([folder for folder, _ in Fake.loads], [whisper.id.split("/")[1]])
+
+    def test_the_language_is_told_by_what_is_said_at_length(self):
+        self.have(self.few().id)
+        tells = self.downloads.folder("tells")
+        tells.mkdir(parents=True)
+        for file in catalog.TELLS:
+            with (tells / file.name).open("wb") as out:
+                out.truncate(file.size)
+        (tells / ".ready.json").write_text(json.dumps({file.name: file.sha256 for file in catalog.TELLS}))
+        tongue = self.ears.tongue = Mock(running=True)
+        long = np.tile(SPEECH, 4)
+        tongue.ask.return_value = ("fr", 0.7)
+        # Nobody knows what its speaker speaks: likely is enough. Against what is known, it is not.
+        self.assertEqual(self.ears.hear(long, [])["language"], "fr")
+        self.assertEqual(self.ears.hear(long, [], spoken="it")["language"], "it")
+        tongue.ask.return_value = ("fr", 0.95)
+        self.assertEqual(self.ears.hear(long, [], spoken="it")["language"], "fr")
+        # A word tells nothing, and a workspace that chose its language is not asked.
+        tongue.ask.reset_mock()
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["language"], "it")
+        self.ears.configure(Config(self.ears.config.engine, self.ears.config.model, "de"))
+        self.assertEqual(self.ears.hear(long, [], spoken="it")["language"], "de")
+        tongue.ask.assert_not_called()
+        # Where it cannot be told, what was said is written all the same.
+        self.ears.configure(self.ears.default())
+        tongue.ask.side_effect = RuntimeError("gone")
+        self.assertEqual(self.ears.hear(long, [], spoken="it")["text"], "aspen")
 
     def test_the_model_loads_once_and_hears_with_the_names(self):
         self.have("whisper.cpp/tiny")

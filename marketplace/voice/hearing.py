@@ -20,10 +20,16 @@ import numpy as np
 
 import catalog
 import machine
+from apart import Apart
 from downloads import Downloads
-from engines import EngineError, FasterWhisper, Parakeet, WhisperCpp, flowing, resident
+from engines import EngineError, FasterWhisper, Parakeet, Transcribe, WhisperCpp, flowing, resident
 
 RATE = 16000
+# How much is said, in seconds, for its language to be told by its sound; how likely it must be to
+# go against the one its speaker is known to speak, and where none is known.
+SURE = 3.0
+AGAINST = 0.9
+LIKELY = 0.6
 NAMES = {"italian": "it", "english": "en", "french": "fr", "german": "de", "spanish": "es",
          "portuguese": "pt", "dutch": "nl", "chinese": "zh", "japanese": "ja"}
 
@@ -162,6 +168,7 @@ class Ears:
             "whisper.cpp": self._whisper_cpp,
             "faster-whisper": lambda backend: FasterWhisper(backend),
             "parakeet": lambda backend: Parakeet(backend),
+            "transcribe.cpp": lambda backend: Transcribe(backend),
         }
         self.lock = threading.RLock()
         self.config = self.default()
@@ -169,17 +176,24 @@ class Ears:
         self.loading = False
         self.error: str | None = None
         self.used = self.clock()
+        self.tongue = Apart("engines", "Tongue")
+        # Whoever writes the languages the chosen model does not.
+        self.others: Ears | None = None
 
     # What the workspace chose.
 
     def default(self) -> Config:
-        """Whisper turbo where a graphics card runs it, else Parakeet on the processor."""
+        """Cohere Transcribe 2 Nano, on any computer."""
+        return Config("transcribe.cpp", "transcribe.cpp/cohere-transcribe-2.0-nano")
+
+    def whisper(self) -> Config:
+        """Whisper, for any language: turbo where a graphics card runs it, small on the processor."""
         best = self.runtimes.best()
         if best and best[0] != "cpu":
             return Config("whisper.cpp", "whisper.cpp/large-v3-turbo-q5_0")
         if "cuda" in self.runtimes.backends:
             return Config("faster-whisper", "faster-whisper/large-v3-turbo")
-        return Config("parakeet", "parakeet/tdt-0.6b-v3-int8")
+        return Config("faster-whisper", "faster-whisper/small")
 
     def configure(self, config: Config) -> None:
         model = catalog.model(config.model)
@@ -197,6 +211,8 @@ class Ears:
         if engine == "whisper.cpp":
             best = self.runtimes.best()
             return best[0] if best else self.runtimes.backends[0]
+        if engine == "transcribe.cpp":
+            return self.runtimes.backends[0]
         if engine == "faster-whisper":
             return "cuda" if "cuda" in self.runtimes.backends and machine.cuda_devices() else "cpu"
         return "cpu"
@@ -254,6 +270,9 @@ class Ears:
 
     def idle(self) -> None:
         """Lets the model go once it has rested as long as the workspace allows."""
+        self.tongue.idle()
+        if self.others:
+            self.others.idle()
         keep = self.config.keep
         if keep and self.loaded and not self.loading and self.clock() - self.used > keep * 60:
             with self.lock:
@@ -264,18 +283,30 @@ class Ears:
 
     def hear(self, audio: np.ndarray, names: list[str], language: str | None = None,
              spoken: str | None = None) -> dict:
-        """What was said: its text, and its language when the engine tells it. `spoken` is the one
-        its speaker is known to speak, for a workspace that chose none: in a word or two an engine
-        only guesses, and writes them in the language it guessed."""
+        """What was said: its text, and its language when it is told. `spoken` is the one its speaker
+        is known to speak, for a workspace that chose none: in a word or two nothing tells a
+        language, and a model that guesses writes them in the one it guessed. Said at length in
+        another, they are written all the same, and that other is the language told."""
         seconds = len(audio) / RATE
         if not audio.any():
             # No sound at all: nothing was said.
             return {"text": "", "language": None, "seconds": round(seconds, 2)}
         with self.lock:
             config = self.config
-            known = spoken if spoken in catalog.LANGUAGES else None
-            language = language or (known if config.language == "auto" else config.language)
-            vocabulary = [*names, *config.vocabulary] if catalog.model(config.model).vocabulary else []
+            model = catalog.model(config.model)
+            if not self.downloads.ready(model.id, model.files) and self.meanwhile():
+                return self.others.hear(audio, names, language or (None if config.language == "auto" else
+                                                                   config.language), spoken)
+            told = None
+            if not language and config.language == "auto":
+                language = spoken if spoken in catalog.WHISPER else None
+                told = self.tell(audio, AGAINST if language else LIKELY)
+            else:
+                language = language or config.language
+            language = language or told
+            if model.writes and language and language not in model.writes:
+                return {**self.other(language).hear(audio, names, language), "language": told or language}
+            vocabulary = [*names, *config.vocabulary] if model.vocabulary else []
             self.ready()
             engine, _, backend = self.loaded
             try:
@@ -289,7 +320,53 @@ class Ears:
                 engine = self.loaded[0]
                 text, heard = engine.transcribe(audio, language, vocabulary)
             self.used = self.clock()
-        return {"text": flowing(text), "language": code(heard), "seconds": round(seconds, 2)}
+        return {"text": flowing(text), "language": told or code(heard), "seconds": round(seconds, 2)}
+
+    def meanwhile(self) -> bool:
+        """Whether Whisper, here already, writes until the chosen model has come."""
+        config = self.whisper()
+        model = catalog.model(config.model)
+        if config.model == self.config.model or not self.downloads.ready(model.id, model.files):
+            return False
+        self.aside()
+        return True
+
+    def warm(self) -> None:
+        """Loads what the next recording is heard with."""
+        model = catalog.model(self.config.model)
+        if not self.downloads.ready(model.id, model.files) and self.meanwhile():
+            return self.others.ready()
+        self.ready()
+
+    def aside(self) -> "Ears":
+        """Whisper beside the chosen model, with the workspace's choices."""
+        if not self.others:
+            self.others = Ears(self.folder, self.downloads, self.runtimes, self.changed, self.clock, self.engines)
+            self.others.config = replace(self.others.whisper(), keep=self.config.keep or 15, vad=self.config.vad)
+        return self.others
+
+    def tell(self, audio: np.ndarray, sure: float) -> str | None:
+        """The language spoken, by its sound, where enough is said to be that sure of it."""
+        if len(audio) < SURE * RATE or not self.downloads.ready("tells", catalog.TELLS):
+            return None
+        try:
+            if not self.tongue.running:
+                self.tongue.ask("load", self.downloads.folder("tells"))
+            found, likely = self.tongue.ask("tell", audio)
+        except Exception as error:  # noqa: BLE001
+            print(f"The language spoken was not told: {error}", file=sys.stderr)
+            return None
+        found = {"iw": "he"}.get(found, found)
+        return found if likely >= sure and found in catalog.WHISPER else None
+
+    def other(self, language: str) -> "Ears":
+        """Whisper, for a language the chosen model does not write: downloaded the first time."""
+        model = catalog.model(self.aside().config.model)
+        if not self.downloads.ready(model.id, model.files):
+            self.downloads.start(model.id, model.files)
+            raise EngineError(f"{model.title} is downloading, for a language {catalog.model(self.config.model).title} "
+                              "does not write")
+        return self.others
 
     def status(self) -> dict:
         loaded = self.loaded

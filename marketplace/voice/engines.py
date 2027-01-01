@@ -4,6 +4,8 @@
   computer only; Metal, CUDA or Vulkan when its build has them, else the processor.
 - faster-whisper, CTranslate2 in this process: CUDA on an NVIDIA card, else INT8 on the
   processor.
+- Cohere Transcribe 2, transcribe.cpp in a process of its own: Metal, or Vulkan where there is a
+  graphics card, else the processor.
 - Parakeet v3, ONNX Runtime through sherpa-onnx in this process, on the processor.
 
 None of them needs PyTorch. Audio comes as 16 kHz mono float32."""
@@ -185,6 +187,61 @@ class FasterWhisper:
 
     def unload(self) -> None:
         self.model = None
+
+
+class Transcribe:
+    """A model of transcribe.cpp, in a process that ends with it."""
+
+    id = "transcribe.cpp"
+
+    def __init__(self, backend: str) -> None:
+        self.backend = backend
+        self.apart = Apart("engines", "Writer")
+
+    def load(self, folder: Path) -> None:
+        self.folder = folder
+        self.apart.ask("load", folder, self.backend == "cpu")
+
+    def transcribe(self, audio: np.ndarray, language: str | None, vocabulary: list[str]) -> tuple[str, str | None]:
+        if not self.apart.running:
+            self.load(self.folder)
+        return self.apart.ask("transcribe", audio, language), language
+
+    def memory(self) -> int | None:
+        return resident(self.apart.process.pid) if self.apart.running else None
+
+    def unload(self) -> None:
+        self.apart.stop()
+
+
+def transcribe_cpp():
+    """The library, saying only what goes wrong: it tells its memory at every recording."""
+    import transcribe_cpp as library
+
+    library.set_log_callback(lambda level, text: level in (2, 3) and print(text, end="", file=sys.stderr))
+    return library
+
+
+class Writer:
+
+    def load(self, folder: Path, processor: bool) -> None:
+        self.model = transcribe_cpp().Model(next(folder.glob("*.gguf")), backend="cpu" if processor else "auto")
+        self.session = self.model.session(n_threads=machine.threads())
+
+    def transcribe(self, audio: np.ndarray, language: str | None) -> str:
+        return self.session.run(audio, language=language).text.strip()
+
+
+class Tongue:
+    """Tells which language is spoken, by its sound."""
+
+    def load(self, folder: Path) -> None:
+        self.session = transcribe_cpp().Model(next(folder.glob("*.gguf")), backend="cpu").langid_session()
+
+    def tell(self, audio: np.ndarray) -> tuple[str, float]:
+        """The likeliest one, and how likely."""
+        first = self.session.run(audio).candidates[0]
+        return first.code, first.p
 
 
 class Parakeet:
