@@ -972,7 +972,7 @@ await flow(
     );
     await mouse("mousePressed", gpt.x, gpt.y);
     await mouse("mouseReleased", gpt.x, gpt.y);
-    await isTabs("*Plans and usage");
+    await isTabs("Home, pinned | *Plans and usage");
     await mouse("mouseMoved", 700, 200, false);
     await has(`${glance}===""`, "the detail stays");
   },
@@ -1072,7 +1072,7 @@ await flow("bar: More only without room, Extensions last", async () => {
   await page.js(
     `[...document.querySelectorAll('[role=menuitem]')].find(e=>e.innerText.trim()==="Calendar").click()`,
   );
-  await isTabs("*Calendar");
+  await isTabs("Home, pinned | *Calendar");
 });
 await flow("a session's line goes to what one asked", async () => {
   await open("/w/hq/console/drag");
@@ -1213,7 +1213,7 @@ await flow(
     await page.wait(`location.pathname.endsWith("/meetings")`, "no call", 30);
     // No button of a view is among the tabs.
     const among = (await page.js(
-      `[...document.querySelector('[role=tablist]').parentElement.lastElementChild.querySelectorAll("button,a")].length`,
+      `[...document.querySelector('[role=tablist]').parentElement.querySelectorAll("button,a")].filter((e) => !e.closest("[role=tablist]") && !["Back", "Forward", "New tab"].includes(e.ariaLabel)).length`,
     )) as number;
     if (among) throw new Error(among + " among the tabs");
   },
