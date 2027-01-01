@@ -9,6 +9,7 @@
 #   "sentencepiece",
 #   "pocket-tts==2.1.0",
 #   "faster-whisper>=1.2",
+#   "onnxruntime",
 #   "sherpa-onnx>=1.12",
 #   "mlx-audio>=0.5.8; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "voxcpm>=2.0.3; sys_platform != 'darwin' or platform_machine != 'arm64'",
