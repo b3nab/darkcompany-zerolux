@@ -59,6 +59,8 @@ const VOICE_SAYS: f64 = 0.12;
 /// Voice cannot tell, how long it lasts before it is taken for a voice.
 const ASKED: usize = hearing::RATE as usize * 3 / 20;
 const LASTS: usize = hearing::RATE as usize;
+/// How often what people are saying is looked at, for who is done.
+const AGAIN: Duration = Duration::from_millis(250);
 /// With no person left in its room for this long, a meeting ends.
 const DEPARTURE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(5);
@@ -843,8 +845,12 @@ impl Meetings {
         };
         loop {
             let due = {
-                let state = floor.borrow_and_update();
-                saying.turns.due(|actor| state.hears(actor))
+                let (state, now) = (floor.borrow_and_update(), Instant::now());
+                // Looked at again meanwhile: a sound that is no voice says nothing as it lasts.
+                saying
+                    .turns
+                    .due(|actor| state.hears(actor, now))
+                    .or((!saying.turns.is_empty()).then(|| now + AGAIN))
             };
             tokio::select! {
                 phrase = said.recv() => {
@@ -869,10 +875,8 @@ impl Meetings {
                 () = until(due) => {}
             }
             let done = {
-                let state = floor.borrow();
-                saying
-                    .turns
-                    .done(Instant::now(), |actor| state.hears(actor))
+                let (state, now) = (floor.borrow(), Instant::now());
+                saying.turns.done(now, |actor| state.hears(actor, now))
             };
             for (actor, text) in done {
                 self.tell(&meeting.chat, &actor, text).await;
@@ -1036,8 +1040,7 @@ impl Meetings {
                 Arc::new(meeting.floor.sound(&actor))
             });
             let ready = asking.as_ref().is_none_or(JoinHandle::is_finished);
-            if sound.is_voice() || !meeting.floor.spoken() || !ready || going.len() < asked + ASKED
-            {
+            if sound.is_voice() || !ready || going.len() < asked + ASKED {
                 continue;
             }
             asked = going.len();

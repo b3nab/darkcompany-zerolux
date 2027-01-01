@@ -49,6 +49,10 @@ struct Turn {
 pub struct Turns(HashMap<String, Turn>);
 
 impl Turns {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// A phrase of `actor`'s was written, whose last sound was at `ended`.
     pub fn heard(&mut self, actor: &str, text: &str, ended: Instant) {
         let text = match self.0.remove(actor) {
