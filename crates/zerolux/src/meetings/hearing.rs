@@ -344,7 +344,7 @@ mod tests {
         assert_eq!(said.len(), 3, "{said:?}");
         assert!(said.iter().all(|seconds| *seconds <= 25.5), "{said:?}");
         // Nothing of it is lost between one and the next.
-        assert!((59.5..61.5).contains(&said.iter().sum()), "{said:?}");
+        assert!((59.5..61.5).contains(&said.iter().sum::<f32>()), "{said:?}");
     }
 
     #[test]
