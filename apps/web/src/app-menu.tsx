@@ -266,23 +266,6 @@ export function useAppMenu(run: (id: string) => void, tabs: boolean) {
       removeEventListener("pointerdown", cancel);
     };
   }, [commands]);
-  useEffect(() => {
-    if (!desktopConnection() || drawsWindowControls() || !commands.length)
-      return;
-    // On a Mac the web view takes ⌃Tab and, unlike the keys with ⌘, never gives it back to the
-    // menu: the page runs what the menu says of it.
-    const down = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
-      const id = commands.find(
-        (c) => c.keys?.startsWith("Ctrl+") && pressed(c.keys, event),
-      )?.id;
-      if (!id) return;
-      event.preventDefault();
-      runMenuCommand(id);
-    };
-    window.addEventListener("keydown", down, true);
-    return () => window.removeEventListener("keydown", down, true);
-  }, [commands]);
   return desktopConnection() ? commands : shortcuts(tabs);
 }
 

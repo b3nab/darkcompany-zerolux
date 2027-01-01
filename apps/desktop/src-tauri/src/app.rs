@@ -2705,6 +2705,8 @@ pub fn run(launch: LaunchOptions) -> Result<()> {
         })
         .setup(move |app| {
             crate::autostart::refresh(app.handle());
+            #[cfg(target_os = "macos")]
+            crate::menu::read_tab_keys(app.handle());
             let view = Arc::new(Mutex::new(View::default()));
             let page_view = view.clone();
             let (send, mut commands) = mpsc::channel(4);
