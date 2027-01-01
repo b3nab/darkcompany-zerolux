@@ -9,12 +9,15 @@ use tokio::time::Instant;
 const QUIET: Duration = Duration::from_millis(900);
 const MORE: Duration = Duration::from_millis(2500);
 
-/// Words nobody ends with: what follows them is still to come.
-const OPEN: &str = "a ad al alla allo ai agli alle allora anche che chi col come con cui da dal dalla dai dalle dei del della dello delle di e ed gli ho i il in io la le lo ma mi ne nel nella nei nelle non o oppure per perché però più poi quale quali quando quindi se si sono su sul sulla sui sulle tra tu un una uno è and are because but for from in is my of on or so that the then to we when which with you your";
+/// Words hardly anybody ends with: what follows them is still to come.
+const OPEN: &str = "a ad al alla allo ai agli alle allora anche che chi col come con cui da dal dalla dai dalle dei del della dello delle di e ed gli i il la le lo ma mi ne nel nella nei nelle o oppure per perché però quando quindi se sul sulla sui sulle un una uno and because but for from my of or the we when which with your";
 
 /// Whether somebody may be done with these words.
 pub fn whole(text: &str) -> bool {
     let text = text.trim_end();
+    if text.ends_with(['?', '!']) {
+        return true;
+    }
     if text.ends_with("...") || text.ends_with(['…', ',', ':', ';', '-', '–']) {
         return false;
     }
@@ -149,12 +152,19 @@ mod tests {
             "Tu quali dicevi di...",
             "per ora sulle",
             "Allora, io direi che",
-            "I think that",
+            "It is in the",
             "Uno, due,",
         ] {
             assert!(!whole(text), "{text}");
         }
-        for text in ["Sì, sì", "Mi dici tutta la lista?", "Va bene così.", "No"] {
+        for text in [
+            "Sì, sì",
+            "Mi dici tutta la lista?",
+            "Va bene così.",
+            "Ci sono.",
+            "E perché?",
+            "No",
+        ] {
             assert!(whole(text), "{text}");
         }
     }

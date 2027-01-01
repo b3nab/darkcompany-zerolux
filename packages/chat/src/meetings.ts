@@ -191,6 +191,24 @@ const shown = (participant: Participant, source: Track.Source) => {
   return publication && !publication.isMuted ? publication : undefined;
 };
 
+const nameOf = (e: unknown) => (e instanceof Error ? e.name : "");
+
+/** Why a microphone or a camera did not start, in words for whoever pressed it. */
+export function deviceError(e: unknown, device: "microphone" | "camera") {
+  switch (nameOf(e)) {
+    case "NotAllowedError":
+      return `ZeroLux may not use the ${device}. Allow it in the system's privacy settings.`;
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return `There is no ${device} here.`;
+    case "NotReadableError":
+    case "AbortError":
+      return `The ${device} did not start. Another app may be using it.`;
+    default:
+      return errorMessage(e);
+  }
+}
+
 /**
  * Inside one meeting's room while `meetingId` is set: who is there and what they share, what
  * they say as subtitles, and this client's own microphone, camera, screen and raised hand.
@@ -241,7 +259,9 @@ export function useRoom(
       if (left) return void current.disconnect();
       setError("");
       setRoom(current);
-      await current.localParticipant.setMicrophoneEnabled(true);
+      await current.localParticipant
+        .setMicrophoneEnabled(true)
+        .catch((e: unknown) => !left && setError(deviceError(e, "microphone")));
     })().catch((e: unknown) => {
       if (!left) setError(errorMessage(e));
     });
@@ -260,10 +280,13 @@ export function useRoom(
   const participants: Participant[] = room
     ? [room.localParticipant, ...room.remoteParticipants.values()]
     : [];
-  const act = (work: () => Promise<unknown>) =>
+  const act = (
+    work: () => Promise<unknown>,
+    said: (e: unknown) => string = errorMessage,
+  ) =>
     work().then(
       () => (setError(""), changed()),
-      (e: unknown) => setError(errorMessage(e)),
+      (e: unknown) => setError(said(e)),
     );
   return {
     error,
@@ -290,10 +313,21 @@ export function useRoom(
     /** The browser held the others' sound back until the owner acts on the page. */
     muted: !!room && !room.canPlaybackAudio,
     setMicrophone: (on: boolean) =>
-      act(async () => local?.setMicrophoneEnabled(on)),
-    setCamera: (on: boolean) => act(async () => local?.setCameraEnabled(on)),
+      act(
+        async () => local?.setMicrophoneEnabled(on),
+        (e) => deviceError(e, "microphone"),
+      ),
+    setCamera: (on: boolean) =>
+      act(
+        async () => local?.setCameraEnabled(on),
+        (e) => deviceError(e, "camera"),
+      ),
     setScreen: (on: boolean) =>
-      act(async () => local?.setScreenShareEnabled(on)),
+      act(
+        async () => local?.setScreenShareEnabled(on),
+        // Closing the choice of what to share is changing one's mind.
+        (e) => (nameOf(e) === "NotAllowedError" ? "" : errorMessage(e)),
+      ),
     setHand: (up: boolean) =>
       act(async () => local?.setAttributes({ hand: up ? "raised" : "" })),
     startAudio: () => act(async () => room?.startAudio()),

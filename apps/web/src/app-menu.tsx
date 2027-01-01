@@ -159,6 +159,27 @@ export function browserCommand(
   return shortcuts(tabs).find((c) => c.keys && pressed(c.keys, event))?.id;
 }
 
+/** The keys of a call, as Google Meet has them: read by the page on every system. */
+export const callKeys = {
+  microphone: "CmdOrCtrl+D",
+  camera: "CmdOrCtrl+E",
+} as const;
+
+/** Whether a shortcut with ⌘, or Ctrl where there is none, is pressed. */
+export const pressedHere = (keys: string, event: KeyboardEvent) =>
+  macKeys()
+    ? event.metaKey &&
+      !event.ctrlKey &&
+      pressed(keys, {
+        key: event.key,
+        code: event.code,
+        ctrlKey: true,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        metaKey: false,
+      })
+    : pressed(keys, event);
+
 let sections: MenuSection[] = [];
 
 /** The places in the bar, in their order. */
@@ -245,6 +266,23 @@ export function useAppMenu(run: (id: string) => void, tabs: boolean) {
       removeEventListener("pointerdown", cancel);
     };
   }, [commands]);
+  useEffect(() => {
+    if (!desktopConnection() || drawsWindowControls() || !commands.length)
+      return;
+    // On a Mac the web view takes ⌃Tab and, unlike the keys with ⌘, never gives it back to the
+    // menu: the page runs what the menu says of it.
+    const down = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const id = commands.find(
+        (c) => c.keys?.startsWith("Ctrl+") && pressed(c.keys, event),
+      )?.id;
+      if (!id) return;
+      event.preventDefault();
+      runMenuCommand(id);
+    };
+    window.addEventListener("keydown", down, true);
+    return () => window.removeEventListener("keydown", down, true);
+  }, [commands]);
   return desktopConnection() ? commands : shortcuts(tabs);
 }
 
@@ -282,6 +320,9 @@ export function KeyboardShortcuts({
     ...commands.flatMap((c): [string, string][] =>
       c.keys ? [[c.label.replace(/…$/, ""), keyLabel(c.keys, mac)]] : [],
     ),
+    ["Mute or unmute in a call", keyLabel(callKeys.microphone, mac)],
+    ["Camera on or off in a call", keyLabel(callKeys.camera, mac)],
+    ["Talk while muted in a call", "Hold Space"],
     ["Panel tabs by place", keyLabel("CmdOrCtrl+Alt+1…9", mac)],
     ["Move the focused tab", keyLabel("Shift+←/→", mac)],
     ["Open a context menu", keyLabel("Shift+F10", mac)],

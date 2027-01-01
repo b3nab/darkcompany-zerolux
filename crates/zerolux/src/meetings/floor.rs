@@ -193,6 +193,8 @@ mod tests {
         assert_eq!(shown(), (false, true, 0));
         voice.words();
         assert_eq!(shown(), (false, false, 1));
+        assert!(state.borrow().hears("maple", Instant::now()));
+        drop(voice);
         // Typing after one's words is not going on with them.
         let now = Instant::now();
         let typing = floor.sound("maple");
