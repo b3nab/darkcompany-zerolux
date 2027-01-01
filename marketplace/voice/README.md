@@ -4,7 +4,7 @@ Speech to text in chats and the Console, and a voice of its own for each agent.
 
 ## Speech to text
 
-Recordings become text on this computer with the engine you choose in Settings: whisper.cpp (Metal, CUDA, Vulkan or the processor), faster-whisper or Parakeet v3. Download, switch and delete models there, and choose how long the model stays loaded. Whisper is given the names of the workspace, its people and its agents.
+Recordings become text on this computer with the engine you choose in Settings: Cohere Transcribe 2 Nano (14 languages, the first choice on every computer; Whisper writes the others), whisper.cpp (Metal, CUDA, Vulkan or the processor), faster-whisper or Parakeet v3. Download, switch and delete models there, and choose how long the model stays loaded. Whisper is given the names of the workspace, its people and its agents.
 
 ## Standard voice
 

@@ -11,12 +11,13 @@
 #   "faster-whisper>=1.2",
 #   "onnxruntime",
 #   "sherpa-onnx>=1.12",
+#   "transcribe-cpp==0.6.0",
 #   "mlx-audio>=0.5.8; sys_platform == 'darwin' and platform_machine == 'arm64'",
 #   "voxcpm>=2.0.3; sys_platform != 'darwin' or platform_machine != 'arm64'",
 # ]
 # ///
-"""ZeroLux's voice: speech to text with the engine and model the workspace chose (whisper.cpp,
-faster-whisper or Parakeet, see `hearing`), and each agent's own
+"""ZeroLux's voice: speech to text with the engine and model the workspace chose (Cohere Transcribe,
+whisper.cpp, faster-whisper or Parakeet, see `hearing`), and each agent's own
 voice, designed from a description and spoken with Pocket TTS."""
 
 import base64
@@ -107,6 +108,8 @@ def restore() -> None:
             prepare_now()
     elif not kept:
         downloads.start(model.id, model.files)
+    if not downloads.ready("tells", catalog.TELLS):
+        downloads.start("tells", catalog.TELLS)
 
 
 def prepare_now() -> None:
@@ -114,7 +117,7 @@ def prepare_now() -> None:
 
     def load() -> None:
         try:
-            ears.ready()
+            ears.warm()
         except Exception as error:  # noqa: BLE001
             print(f"The transcription model did not load: {error}", file=sys.stderr)
 

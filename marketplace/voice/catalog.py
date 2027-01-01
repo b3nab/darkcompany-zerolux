@@ -1,5 +1,5 @@
-"""What Voice can hear with: its engines, the models each runs, and the native runtime
-whisper.cpp needs. Every file is pinned to a revision, with its size and SHA-256, so a download
+"""What Voice can hear with: its engines, the models each runs, what tells the language spoken, and
+the native runtime whisper.cpp needs. Every file is pinned to a revision, with its size and SHA-256, so a download
 is checked before it is used."""
 
 from dataclasses import dataclass
@@ -28,10 +28,12 @@ class Model:
     licence: str
     # Memory it takes once loaded, about, in bytes.
     memory: int
-    # Suggested where it fits: "gpu", "cpu" or "".
+    # Suggested where it fits: "gpu", "cpu", "any" or "".
     suggested: str = ""
     # Takes the names it must write right.
     vocabulary: bool = True
+    # The codes of the only languages it writes, where they are few; empty, any.
+    writes: tuple[str, ...] = ()
 
     @property
     def size(self) -> int:
@@ -47,6 +49,8 @@ class Engine:
 
 
 ENGINES = (
+    Engine("transcribe.cpp", "Cohere Transcribe", "Cohere Transcribe 2 in native code: Metal on a Mac, "
+           "Vulkan on a graphics card, else the processor; 14 languages, Whisper for the others", "python"),
     Engine("whisper.cpp", "whisper.cpp", "Whisper in native code: Metal on a Mac, CUDA or Vulkan on a "
            "graphics card, else the processor", "native"),
     Engine("faster-whisper", "faster-whisper", "Whisper with CTranslate2: CUDA on an NVIDIA card, else "
@@ -132,6 +136,13 @@ MODELS = (
           ("model.bin", 3087284237, "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"),
           ("tokenizer.json", 2480617, "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca"),
           *_TOKENS_V3], 3_500_000_000),
+    Model("transcribe.cpp/cohere-transcribe-2.0-nano", "transcribe.cpp", "Cohere Transcribe 2 Nano", "Q8_0",
+          "14 languages",
+          _hf("handy-computer/cohere-transcribe-2.0-nano-gguf", "e964315c3683c5c767418452ccce0819f455ac11", [
+              ("cohere-transcribe-2.0-nano-Q8_0.gguf", 527797280,
+               "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
+          ]), "Apache-2.0", 800_000_000, "any", vocabulary=False,
+          writes=("en", "fr", "de", "it", "es", "pt", "el", "nl", "pl", "zh", "ja", "ko", "vi", "ar")),
     Model("parakeet/tdt-0.6b-v3-int8", "parakeet", "Parakeet TDT 0.6B v3", "INT8",
           "25 European languages",
           _hf("csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8", "2bda32ec70b097a55adaa07d9a7173915b43cc78", [
@@ -145,6 +156,12 @@ MODELS = (
 # Silero's voice activity detection for whisper.cpp: what is not speech is not transcribed.
 VAD = _hf("ggml-org/whisper-vad", "9ffd54a1e1ee413ddf265af9913beaf518d1639b", [
     ("ggml-silero-v6.2.0.bin", 885098, "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"),
+])
+
+# Which of 107 languages is spoken, from its sound alone (VoxLingua107, Apache-2.0).
+TELLS = _hf("handy-computer/lang-id-voxlingua107-ecapa-gguf", "e59f0f3847e77723b7d58447ef9456fa0c7e9436", [
+    ("lang-id-voxlingua107-ecapa-Q8_0.gguf", 26693632,
+     "063e6cb0af3d53085fc7d68356dfde5ecee2ffa7bc79855f7e4ff930081bfe3a"),
 ])
 
 
@@ -187,6 +204,10 @@ def model(id: str) -> Model:
     raise ValueError(f"No transcription model `{id}`")
 
 
+# Every language Whisper writes, by its code.
+WHISPER = frozenset("""en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur
+hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka
+be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su yue""".split())
 LANGUAGES = {
     "auto": "Automatic", "it": "Italian", "en": "English", "fr": "French", "de": "German",
     "es": "Spanish", "pt": "Portuguese", "nl": "Dutch",
