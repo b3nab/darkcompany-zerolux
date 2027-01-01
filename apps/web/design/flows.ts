@@ -99,6 +99,13 @@ const flow = async (name: string, run: () => Promise<void>) => {
   }
 };
 
+/** One of the lists, chosen from the bar. */
+const list = async (name: string) => {
+  await page.js(
+    `(() => { const b = [...document.querySelectorAll("nav[aria-label=Places] button")].find((e) => e.innerText.trim().startsWith("${name}")); if (b?.ariaPressed === "false") b.click(); })()`,
+  );
+  await Bun.sleep(250);
+};
 await flow("first time: account, workspace, first work", async () => {
   await open("/", "first");
   await write("Your name", "Ben");
@@ -177,6 +184,7 @@ await flow("interrupt it", async () => {
 });
 await flow("two side by side, then one", async () => {
   await open("/w/hq/console/drag");
+  await list("Chats");
   await page.js(
     `document.querySelector('a[href$="/chats/team"]').closest('[class*="group/row"]').querySelector('button[aria-label="Open beside"]').click()`,
   );
@@ -209,10 +217,20 @@ const press = async (code: string, shift = false) => {
   );
   await Bun.sleep(300);
 };
-const link = (href: string, init: object = {}) =>
-  page.js(
+/** A row, in the list that holds it. */
+const link = async (href: string, init: object = {}) => {
+  await list(
+    href.startsWith("/chats")
+      ? "Chats"
+      : href.startsWith("/meetings")
+        ? "Meetings"
+        : "Sessions",
+  );
+  return page.js(
     `document.querySelector('a[data-row][href$=${J(href)}]').dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,...${J(init)}}))`,
   );
+};
+
 const mouse = async (type: string, x: number, y: number, held = true) => {
   await page.call("Input.dispatchMouseEvent", {
     type,
@@ -614,11 +632,12 @@ await flow(
     await choose("Codex");
     await choose("site");
     await page.wait(
-      `${shown('button[aria-pressed="true"]')}.map((e) => e.innerText.trim().split(/\\s/)[0]).join() === "Codex,site"`,
+      `${shown('[role=tabpanel] button[aria-pressed="true"]')}.map((e) => e.innerText.trim().split(/\\s/)[0]).join() === "Codex,site"`,
       "not chosen",
     );
     // Asked again from elsewhere, it is the same page with the words in it.
     await link("/chats/team");
+    await list("Sessions");
     await click("New session");
     await page.wait(
       `${shown(box)}.map((e) => e.value).join() === "Write the changelog" && document.activeElement?.ariaLabel === "What to do"`,
@@ -1022,7 +1041,7 @@ await flow("bar: More only without room, Extensions last", async () => {
   const names = `[...document.querySelectorAll('nav[aria-label=Places] > *')].map(e=>e.innerText.replace(/[0-9\\n]/g,"").trim()).join(" ")`;
   await open("/w/hq/");
   await has(
-    `${names}==="Home People Tasks Files Mail Calendar Extensions"`,
+    `${names}==="Home Sessions Chats Meetings  People Tasks Files Mail Calendar Extensions"`,
     "not all",
   );
   await open("/w/hq/", "full", [1280, 560]);
