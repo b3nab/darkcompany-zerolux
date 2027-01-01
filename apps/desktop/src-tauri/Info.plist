@@ -2,7 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>ZeroLux shows you to the others in a call while your camera is on.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ZeroLux records your voice for dictation and voice messages.</string>
+	<string>ZeroLux hears you in calls, and records your voice for dictation and voice messages.</string>
 </dict>
 </plist>
