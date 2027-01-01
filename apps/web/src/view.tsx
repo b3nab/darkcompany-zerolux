@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ChevronDownIcon, EllipsisIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, XIcon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { MenuEntry } from "@zerolux/ui";
 import { cn } from "cn";
@@ -16,15 +16,6 @@ import {
 } from "@/components/ui/tooltip";
 import { keyLabel } from "./app-menu";
 import { MenuEntries } from "./native-menus";
-import { stored } from "./stored";
-
-/** DESIGN: where a view's buttons are, to compare them on the same views. */
-export type ViewPlace = "now" | "edge" | "below";
-export const viewPlace = stored<ViewPlace>(
-  "zerolux-view-place",
-  "edge",
-  (v): v is ViewPlace => v === "now" || v === "edge" || v === "below",
-);
 
 /** What a view opens beside itself. */
 export interface Beside {
@@ -48,7 +39,7 @@ function Hint({
 }: {
   text: string;
   keys?: string;
-  side?: "left" | "bottom" | "top";
+  side?: "left" | "bottom";
   children: React.ReactElement;
 }) {
   return (
@@ -75,7 +66,7 @@ export function ViewRail({
   /** No room for the names. */
   narrow?: boolean;
 }) {
-  if (viewPlace.use() !== "edge" || !items.length) return null;
+  if (!items.length) return null;
   return (
     <nav
       aria-label="Beside"
@@ -192,7 +183,6 @@ export function ViewHead({
   className?: string;
   pad?: string;
 }) {
-  if (viewPlace.use() !== "edge") return null;
   return (
     <div
       data-view-head
@@ -223,91 +213,6 @@ export function ViewHead({
             </>
           )}
         </header>
-      </div>
-    </div>
-  );
-}
-
-/** DESIGN, the other way: all of a view's buttons in one row at its foot, as a call has them. */
-export function ViewDock({
-  items = [],
-  actions,
-  menu,
-  label = "actions",
-  over,
-}: {
-  items?: Beside[];
-  actions?: ReactNode;
-  menu?: MenuEntry[];
-  label?: string;
-  /** It floats over a view with no box of its own to write in. */
-  over?: boolean | "box";
-}) {
-  if (viewPlace.use() !== "below") return null;
-  return (
-    <div
-      data-view-dock
-      className={cn(
-        "flex shrink-0 justify-center px-3",
-        over ? "pointer-events-none absolute inset-x-0 z-20" : "pb-2",
-        over === "box" ? "bottom-34" : over && "bottom-5",
-      )}
-    >
-      <div
-        className={cn(
-          "pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 no-scrollbar",
-          over
-            ? "bg-popover shadow-[0_8px_30px_-12px_rgb(0_0_0/.35)] ring-1 ring-border"
-            : "bg-foreground/5",
-        )}
-      >
-        {items.map(
-          ({ key, title, icon: Icon, count, tone, open, toggle, keys }) => (
-            <Hint key={key} text={title} keys={keys} side="top">
-              <button
-                type="button"
-                data-beside={key}
-                aria-pressed={open}
-                aria-label={count ? `${title}, ${count}` : title}
-                onClick={toggle}
-                className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] text-muted-foreground transition-[background-color,color,scale] duration-150 outline-none hover:bg-foreground/7 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-97 aria-pressed:bg-foreground/12 aria-pressed:text-foreground"
-              >
-                <Icon aria-hidden className="size-4" strokeWidth={1.7} />
-                {title}
-                {!!count && (
-                  <span
-                    className={cn(
-                      "font-medium tabular-nums",
-                      tone === "agent" && "text-agent-foreground",
-                      tone === "attention" && "text-attention",
-                    )}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            </Hint>
-          ),
-        )}
-        {actions}
-        {!!menu?.length && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={label}
-                  className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground aria-expanded:bg-foreground/12"
-                />
-              }
-            >
-              <EllipsisIcon className="size-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="end" className="min-w-52">
-              <MenuEntries entries={menu} />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </div>
     </div>
   );

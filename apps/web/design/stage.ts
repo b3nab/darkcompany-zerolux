@@ -4,7 +4,6 @@ import { as, functions } from "./functions";
 const state = {
   size: "mac",
   light: "light",
-  place: "edge",
   scenario: "full",
   path: "/w/hq/",
   ...JSON.parse(sessionStorage.getItem("stage-home") ?? "{}"),
@@ -169,7 +168,6 @@ function show(clean = false) {
     localStorage.setItem("zerolux-theme", state.light!);
     for (const key of Object.keys(localStorage))
       if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
-    localStorage.setItem("zerolux-view-place", JSON.stringify(state.place));
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
   // A day under way has its tabs: one pinned, one in a room, others where one left them.

@@ -61,8 +61,7 @@ import {
 import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
-import { TabActions, useInTab } from "./strip";
-import { viewPlace } from "./view";
+import { useInTab } from "./strip";
 import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -350,7 +349,6 @@ function Room({
     invite: (one: Actor) => void meetings.invite(meetingId, one.id),
   };
   const invitation = <Invite {...inviting} />;
-  const where = viewPlace.use();
   // The same button opens the conversation beside the room on a wide screen, and on a
   // narrow one goes between the room and the conversation.
   const talkToggle = (
@@ -405,14 +403,6 @@ function Room({
         aria-label={meeting?.title ?? "Meeting"}
         className="flex min-h-0 min-w-0 flex-1 flex-col px-5 pt-4 pb-4.5"
       >
-        {where === "now" && (
-          <TabActions>
-            <span className="px-1 text-[13px] text-agent-foreground tabular-nums">
-              {meeting && duration(now - meeting.started_at)}
-            </span>
-            {invitation}
-          </TabActions>
-        )}
         {!inTab && (
           <header className="-mx-2 -mt-4 mb-2 flex h-12 shrink-0 items-center gap-2.5">
             <HeadStart />
@@ -479,7 +469,7 @@ function Room({
         {/* One row, as phone calls have it, each control in sight; smaller where it is narrow. */}
         <div className="@container mt-3">
           <div className="relative flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
-            {inTab && where !== "now" && (
+            {inTab && (
               <p className="absolute left-1 flex max-w-[calc(50%-15rem)] items-baseline gap-2 text-[13.5px] @max-lg:hidden">
                 <span className="truncate font-medium">{meeting?.title}</span>
                 <span className="text-muted-foreground tabular-nums">
@@ -523,7 +513,7 @@ function Room({
               active={captions}
               onClick={() => setCaptions(!captions)}
             />
-            {inTab && where !== "now" && <Invite {...inviting} round />}
+            {inTab && <Invite {...inviting} round />}
             {talkToggle}
             <Leave leave={leave} end={endable ? end : undefined} />
           </div>

@@ -19,7 +19,6 @@ import { Link, useNavigate } from "react-router";
 import { cn } from "cn";
 import {
   CheckIcon,
-  CornerLeftUpIcon,
   ChevronLeftIcon,
   ClockIcon,
   EllipsisIcon,
@@ -84,8 +83,8 @@ import type {
 } from "@zerolux/chat";
 import { ApprovalCard } from "./ApprovalCard";
 import { draftFiles, heldRecordings, useKeptFiles } from "./draft-files";
-import { TabActions, useInTab } from "./strip";
-import { BesidePanel, ViewDock, ViewHead, ViewRail, viewPlace } from "./view";
+import { useInTab } from "./strip";
+import { BesidePanel, ViewHead, ViewRail } from "./view";
 import type { Beside } from "./view";
 import { useMeasured } from "./session-panel";
 import { HeadEnd, HeadStart } from "./panes";
@@ -214,7 +213,6 @@ export function ChatView({
   const [aboutSheet, setAboutSheet] = useState(false);
   const [list, setList] = useState(false);
   const [measurePane, paneWidth] = useMeasured<HTMLDivElement>();
-  const where = viewPlace.use();
   const wide = useMedia(XL);
   // This chat's own messages, whichever chat another group of tabs shows beside it.
   const { messages, loadEarlier } = useMessages(chat, conversation);
@@ -472,133 +470,6 @@ export function ChatView({
           detail={presenceLine(conversation, chat.sessions, name)}
           actions={acts}
         />
-      )}
-      {!bare && inTab && where === "now" && (
-        <TabActions>
-          {thread && parent && (
-            <Link
-              to={`/chats/${parent.id}`}
-              className="flex h-7 max-w-44 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <CornerLeftUpIcon className="size-3.5 shrink-0" />
-              <span className="truncate">{parent.title}</span>
-            </Link>
-          )}
-          {meeting ? (
-            <Link
-              to={`/meetings?room=${meeting.id}`}
-              className={buttonVariants({ size: "sm" })}
-            >
-              <PhoneIcon />
-              Join
-            </Link>
-          ) : (
-            !thread &&
-            conversation.kind !== "meeting" && (
-              <Link
-                to={`/meetings?chat=${conversation.id}`}
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  "max-sm:hidden",
-                )}
-              >
-                <PhoneIcon />
-                Meet
-              </Link>
-            )
-          )}
-          {thread && !conversation.closed_at && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => void perform(() => chat.close(conversation))}
-            >
-              Close thread
-            </Button>
-          )}
-          {threads.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Threads, ${open.length} open`}
-                    title="Threads"
-                    className="h-7 gap-1 px-1.5 text-muted-foreground"
-                  />
-                }
-              >
-                <MessagesSquareIcon />
-                {open.length > 0 && open.length}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
-                {threads.map((t) => (
-                  <DropdownMenuItem
-                    key={t.id}
-                    onClick={() => navigate(`/chats/${t.id}`)}
-                  >
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">{t.title}</span>
-                      <span className="truncate text-[11.5px] text-faint">
-                        {t.closed_at
-                          ? "Closed"
-                          : t.members.map((m) => name(m.actor_id)).join(", ")}
-                      </span>
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="About this chat"
-            aria-pressed={about}
-            className="xl:aria-pressed:bg-accent"
-            onClick={() => (wide ? setAbout(!about) : setAboutSheet(true))}
-          >
-            <PanelRightIcon />
-          </Button>
-          {!thread && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Chat actions"
-                  />
-                }
-              >
-                <EllipsisIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                {conversation.kind === "group" && (
-                  <DropdownMenuItem onClick={() => setAdding(true)}>
-                    <UserPlusIcon />
-                    Add an agent
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  disabled={busy}
-                  onClick={() =>
-                    void perform(() =>
-                      chat.pause(conversation, !conversation.paused),
-                    )
-                  }
-                >
-                  {conversation.paused ? <PlayIcon /> : <PauseIcon />}
-                  {conversation.paused
-                    ? "Let the agents go on"
-                    : "Pause the agents"}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-        </TabActions>
       )}
       {!bare && !inTab && (
         <header className="flex h-12 shrink-0 items-center gap-2.5 px-3 md:px-4">
@@ -935,14 +806,6 @@ export function ChatView({
         )
       ) : (
         <>
-          {inTab && !bare && (
-            <ViewDock
-              items={besides}
-              actions={acts}
-              menu={menu}
-              label="Chat actions"
-            />
-          )}
           <ChatComposer
             key={conversation.id}
             chat={chat}
@@ -959,7 +822,7 @@ export function ChatView({
     </section>
   );
   if (bare) return body;
-  if (inTab && where !== "now")
+  if (inTab)
     return (
       <div ref={measurePane} className="relative flex min-h-0 min-w-0 flex-1">
         <SidePanel

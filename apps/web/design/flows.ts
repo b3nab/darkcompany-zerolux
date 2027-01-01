@@ -457,26 +457,24 @@ await flow("bar: keep a place under More", async () => {
   await Bun.sleep(300);
   await click("More");
   await click("Files");
-  await isTabs("*Files");
+  await isTabs("Home, pinned | *Files");
 });
 await flow("tabs: go somewhere in one, and back", async () => {
-  await open("/w/hq/");
-  await isTabs("*Home");
-  await link("/console/landing");
-  await isTabs("*Landing page, second version");
+  await open("/w/hq/console/landing");
+  await isTabs("Home, pinned | *Landing page, second version");
   await link("/chats/team");
-  await isTabs("*Team");
+  await isTabs("Home, pinned | *Team");
   await click("Back");
-  await isTabs("*Landing page, second version");
+  await isTabs("Home, pinned | *Landing page, second version");
   await click("Forward");
-  await isTabs("*Team");
+  await isTabs("Home, pinned | *Team");
 });
 await flow(
   "tabs: a new one, behind with ⌘, closed and open again",
   async () => {
     await open("/w/hq/console/landing");
     await click("New tab");
-    await isTabs("Landing page, second version | *Home");
+    await isTabs("Home, pinned | Landing page, second version | *New session");
     await link("/chats/team");
     await has(
       `[...document.querySelectorAll("[role=tab]")].map((e)=>(e.ariaLabel||e.innerText)).join().includes("Landing page, second version")&&location.pathname.endsWith("/chats/team")`,
@@ -484,11 +482,11 @@ await flow(
     );
     await link("/console/drag", { metaKey: true });
     await isTabs(
-      "Landing page, second version | *Team | Drop images anywhere in a session",
+      "Home, pinned | Landing page, second version | *Team | Drop images anywhere in a session",
     );
-    await press("Digit3");
+    await press("Digit4");
     await isTabs(
-      "Landing page, second version | Team | *Drop images anywhere in a session",
+      "Home, pinned | Landing page, second version | Team | *Drop images anywhere in a session",
     );
     await press("KeyW");
     await has(
@@ -497,12 +495,12 @@ await flow(
     );
     await press("KeyT", true);
     await isTabs(
-      "Landing page, second version | Team | *Drop images anywhere in a session",
+      "Home, pinned | Landing page, second version | Team | *Drop images anywhere in a session",
     );
     // One already open comes forward, it does not open twice.
     await link("/console/landing");
     await isTabs(
-      "*Landing page, second version | Team | Drop images anywhere in a session",
+      "Home, pinned | *Landing page, second version | Team | Drop images anywhere in a session",
     );
   },
 );
@@ -510,7 +508,7 @@ await flow("tabs: what is written waits in its tab", async () => {
   await open("/w/hq/console/landing");
   await write("Write to", "A darker first screen, yes");
   await click("New tab");
-  await press("Digit1");
+  await press("Digit2");
   await page.wait(
     `[...document.querySelectorAll("textarea")].some(e=>e.offsetParent && e.value==="A darker first screen, yes")`,
     "the words are gone",
@@ -524,11 +522,11 @@ await flow("tabs: a meeting goes on behind the others", async () => {
       `[...document.querySelectorAll('a[data-row]')].find(e=>e.href.includes('room=mt1')).click()`,
     ),
   );
-  await isTabs("Landing page, second version | *Launch check");
+  await isTabs("Home, pinned | Landing page, second version | *Launch check");
   await see("So the page is ready", 60);
-  await press("Digit1");
-  await Bun.sleep(4000);
   await press("Digit2");
+  await Bun.sleep(4000);
+  await press("Digit3");
   await see("The build is ready too", 30);
   if ((await page.js("window.met")) !== 1)
     throw new Error("left and joined again");
@@ -656,10 +654,10 @@ await flow(
 await flow("tabs: one dropped on the page goes beside", async () => {
   await open("/w/hq/console/landing");
   await link("/chats/team", { metaKey: true });
-  await isTabs("*Landing page, second version | Team");
+  await isTabs("Home, pinned | *Landing page, second version | Team");
   await Bun.sleep(400);
   const at = (await page.js(
-    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][2].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
   )) as any;
   await mouse("mouseMoved", at.x, at.y, false);
   await mouse("mousePressed", at.x, at.y);
@@ -678,7 +676,7 @@ await flow("tabs: resting on one says what it does now", async () => {
   await open("/w/hq/console/landing");
   await link("/console/relink", { metaKey: true });
   const at = (await page.js(
-    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][1].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
+    `(()=>{const r=[...document.querySelectorAll('div[data-tab] [role=tab]')][2].getBoundingClientRect();return {x:r.x+40,y:r.y+16}})()`,
   )) as any;
   await mouse("mouseMoved", at.x, at.y + 300, false);
   await mouse("mouseMoved", at.x, at.y, false);
@@ -688,10 +686,26 @@ await flow("tabs: resting on one says what it does now", async () => {
     40,
   );
 });
+await flow("tabs: the home is first and stays", async () => {
+  await open("/w/hq/");
+  await isTabs("*Home, pinned");
+  await press("KeyW");
+  await isTabs("*Home, pinned");
+  await link("/chats/team");
+  await isTabs("Home, pinned | *Team");
+  await press("KeyW");
+  await isTabs("*Home, pinned");
+  // What was open comes back with the window, the home before it.
+  await link("/console/landing");
+  await page.call("Page.reload");
+  await isTabs("Home, pinned | *Landing page, second version");
+  await click("Home");
+  await isTabs("*Home, pinned | Landing page, second version");
+});
 await flow("tabs: a pinned one stays on its page", async () => {
   await open("/w/hq/console/landing");
   await page.js(
-    `document.querySelector('div[data-tab] [role=tab]').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:20}))`,
+    `document.querySelectorAll('div[data-tab] [role=tab]')[1].dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:400,clientY:20}))`,
   );
   await click("Pin");
   await Bun.sleep(300);
@@ -705,7 +719,7 @@ await flow("one box: open what is there, or write to someone", async () => {
   await open("/w/hq/");
   await write("What to do", "invo");
   await click("Invoices of December");
-  await isTabs("*Invoices of December");
+  await isTabs("Home, pinned | *Invoices of December");
   await open("/w/hq/");
   await click("With");
   await page.wait(`!!document.querySelector('[role=menuitem]')`, "no menu", 30);
@@ -715,7 +729,7 @@ await flow("one box: open what is there, or write to someone", async () => {
   await Bun.sleep(300);
   await write("What to do", "I am looking at it now");
   await page.enter();
-  await isTabs("*Marta");
+  await isTabs("Home, pinned | *Marta");
   await see("I am looking at it now");
 });
 await flow("find what was said", async () => {

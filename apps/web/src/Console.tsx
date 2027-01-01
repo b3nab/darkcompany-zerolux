@@ -176,7 +176,7 @@ import {
 } from "./session-panel";
 import { appKeys, keyLabel } from "./app-menu";
 import { lucideIcon } from "./lucide-icon";
-import { BesidePanel, ViewDock, ViewHead, ViewRail, viewPlace } from "./view";
+import { BesidePanel, ViewHead, ViewRail } from "./view";
 import type { Beside } from "./view";
 
 import { SessionFilesProvider, imagesIn } from "@/components/local-files";
@@ -192,7 +192,7 @@ import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
-import { TabActions, useInTab } from "./strip";
+import { useInTab } from "./strip";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -713,9 +713,7 @@ export function SessionView({
   const inTab = useInTab();
   const [measurePane, paneWidth] = useMeasured<HTMLDivElement>();
   // With the bar at its edge the pane is narrower by as much.
-  const beside =
-    panelBeside(paneWidth) ||
-    (viewPlace.current() !== "now" && inTab && (paneWidth ?? 0) >= 880);
+  const beside = panelBeside(paneWidth) || (inTab && (paneWidth ?? 0) >= 880);
   // Notes on lines go to the session as input: for those who may write to it.
   const note = access.write
     ? async (text: string) => void (await chat.input(session.id, text))
@@ -963,7 +961,6 @@ export function SessionView({
     ) : pane === "terminal" && access.write ? (
       <TerminalPanel session={session} perform={perform} />
     ) : undefined);
-  const where = viewPlace.use();
   const renaming = (
     <form
       className="flex min-w-0 flex-1 gap-2"
@@ -1026,7 +1023,7 @@ export function SessionView({
       : []),
   ];
   const shownPanel =
-    code && where !== "now" && inTab ? (
+    code && inTab ? (
       <BesidePanel
         title={
           pane === "subagent" && subagent
@@ -1208,81 +1205,6 @@ export function SessionView({
                         </span>
                       }
                     />
-                    {where === "now" && (
-                      <TabActions>
-                        {/* Beside the name: what counts something, as many as the header has room
-                for, each opening its tab; the panel; and everything else, in one menu. */}
-                        <div className="flex shrink-0 items-center gap-1">
-                          {signals
-                            .slice(0, inTab ? signalRoom(paneWidth) : room)
-                            .map((tab) => {
-                              const Icon = lucideIcon(tab.icon);
-                              return (
-                                <Button
-                                  key={tab.key}
-                                  variant="ghost"
-                                  size="sm"
-                                  data-signal={tab.key}
-                                  aria-label={`${tab.title}, ${tab.count}`}
-                                  title={tab.title}
-                                  aria-pressed={pane === tab.key}
-                                  onClick={() => toggle(tab.key)}
-                                  className="h-7 gap-1 px-1.5 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-                                >
-                                  <Icon />
-                                  {tab.key.includes("git") &&
-                                    paneWidth! > 760 &&
-                                    tab.title}
-                                  <TabCount tab={tab} />
-                                </Button>
-                              );
-                            })}
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label="Panel"
-                            title={`Panel ${keyLabel(appKeys("J"))}`}
-                            aria-pressed={!!code}
-                            onClick={togglePanel}
-                            className="relative aria-pressed:bg-accent"
-                          >
-                            <PanelRightIcon />
-                            {signals.length > room && (
-                              <span
-                                data-more-signals
-                                aria-hidden
-                                className="absolute top-1 right-1 size-1.5 rounded-full bg-attention"
-                              />
-                            )}
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label="Session actions"
-                                />
-                              }
-                            >
-                              <EllipsisIcon />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              className="min-w-52"
-                            >
-                              <MenuEntries entries={menu} />
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                          <HeadEnd />
-                        </div>
-                      </TabActions>
-                    )}
-                    {title !== undefined && where !== "edge" && (
-                      <div className="mx-auto w-full max-w-3xl px-6 pt-3">
-                        {renaming}
-                      </div>
-                    )}
                   </>
                 ) : (
                   <header
@@ -1635,13 +1557,6 @@ export function SessionView({
                     onClick={reading.toLatest}
                   />
                 </div>
-                {inTab && (
-                  <ViewDock
-                    items={besides}
-                    menu={menu}
-                    label="Session actions"
-                  />
-                )}
                 <SessionInput
                   key={session.id}
                   attachments={attachments}

@@ -629,8 +629,7 @@ test("customizing home moves past hidden cards, resizes, takes away, and restore
     />,
   );
   const actions = () =>
-    document.querySelector('[role="tablist"]')!.parentElement!
-      .lastElementChild!;
+    document.querySelector("[data-view-head] header")!.lastElementChild!;
   const press = async (target: HTMLElement, key: string) =>
     act(async () => {
       target.dispatchEvent(

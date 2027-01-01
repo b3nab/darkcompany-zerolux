@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { browserCommand, keyLabel, pressed } from "./app-menu";
-import { add, addressOf, startWith, visit } from "./browse";
+import { add, addressOf, startWith, visit, START } from "./browse";
 import { tabCommand } from "./strip";
 
 const key = (key: string, held: Partial<KeyboardEvent> = {}) => ({
@@ -48,7 +48,7 @@ test("tab commands act on the tab in front, with nine choosing the last", () => 
   };
   expect(run("back")).toBe("/");
   expect(run("forward")).toBe("/one");
-  expect(run("new-tab")).toBe("/");
+  expect(run("new-tab")).toBe(START);
   state = visit(state, "/two");
   expect(run("close-tab")).toBe("/one");
   expect(run("reopen-tab")).toBe("/two");

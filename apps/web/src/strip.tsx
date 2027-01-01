@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { ArrowLeftIcon, ArrowRightIcon, PlusIcon, XIcon } from "lucide-react";
 import { Reorder } from "motion/react";
@@ -25,6 +24,9 @@ import {
   beside,
   close,
   closeOthers,
+  home,
+  isHome,
+  START,
   frontOf,
   inRoom,
   isBrowse,
@@ -101,9 +103,9 @@ export function useBrowse(workspace: string) {
     (settingsAt(pathname) ?? pathname) !== pathname;
   const [saved] = useState(() => windowTabs(workspace));
   const [state, setState] = useState<Browse>(() => {
-    const before = saved.kept;
-    if (passing) return before ?? startWith("/");
-    return before ? visit(before, path, true) : startWith(path);
+    const before = saved.kept && home(saved.kept);
+    if (passing) return before ?? home(startWith("/"));
+    return before ? visit(before, path, true) : home(startWith(path));
   });
   const leaving = useRef<string>(undefined);
   const browse = useMemo(() => {
@@ -124,7 +126,7 @@ export function useBrowse(workspace: string) {
   now.current = browse;
   const go = useCallback(
     (change: (b: Browse) => Browse) => {
-      const next = change(now.current);
+      const next = home(change(now.current));
       const to = addressOf(next);
       const from = addressOf(now.current);
       now.current = next;
@@ -138,15 +140,9 @@ export function useBrowse(workspace: string) {
 }
 type Tabs = ReturnType<typeof useBrowse>;
 
-/** Where a page puts its actions: at the end of its tabs, while it is the one in front. */
-const Slot = createContext<{ el: HTMLElement | null; front: boolean } | null>(
-  null,
-);
-export const useInTab = () => useContext(Slot) !== null;
-export function TabActions({ children }: { children: ReactNode }) {
-  const slot = useContext(Slot);
-  return slot?.el && slot.front ? createPortal(children, slot.el) : null;
-}
+/** Whether a page is in a tab, which names it: its head need not. */
+const InTab = createContext(false);
+export const useInTab = () => useContext(InTab);
 
 /** How a tab names its page. */
 export interface TabLabel {
@@ -162,7 +158,7 @@ export interface TabLabel {
 export function tabCommand(id: string): ((b: Browse) => Browse) | undefined {
   switch (id) {
     case "new-tab":
-      return (b) => add(b, "/");
+      return (b) => add(b, START);
     case "close-tab":
       return (b) => close(b, b.focus, b.front[b.focus]!);
     case "reopen-tab":
@@ -210,13 +206,11 @@ const Strip = memo(function Strip({
   tabs: { browse, go },
   group,
   label,
-  slot,
   aim,
 }: {
   tabs: Tabs;
   group: number;
   label: (path: string) => TabLabel;
-  slot: (el: HTMLElement | null) => void;
   /** Told while a tab is held over the page: letting it go there puts it beside. */
   aim: (over: boolean) => void;
 }) {
@@ -310,6 +304,7 @@ const Strip = memo(function Strip({
           const selected = one.id === front;
           const digit = i < 8 ? i + 1 : i === list.length - 1 ? 9 : undefined;
           const shut = () => go((b) => close(b, group, one.id));
+          const first = isHome(one);
           return (
             <Reorder.Item
               key={one.id}
@@ -324,6 +319,7 @@ const Strip = memo(function Strip({
                 duration: still ? 0 : 0.2,
                 ease: [0.2, 0.8, 0.2, 1],
               }}
+              dragListener={!first}
               dragMomentum={false}
               whileDrag={{ zIndex: 2 }}
               onDrag={(_, { point }) => {
@@ -351,24 +347,29 @@ const Strip = memo(function Strip({
               <PreviewCard>
                 <WithMenu
                   entries={[
-                    {
-                      title: one.pinned ? "Unpin" : "Pin",
-                      icon: one.pinned ? "pin-off" : "pin",
-                      onPress: () =>
-                        go((b) => pin(b, group, one.id, !one.pinned)),
-                    },
-                    {
-                      title:
-                        browse.groups.length > 1
-                          ? group
-                            ? "Move to the left"
-                            : "Move to the right"
-                          : "Put beside",
-                      icon: "columns-2",
-                      onPress: () => go((b) => across(b, group, one.id)),
-                    },
-                    { divider: true },
-                    { title: "Close", icon: "x", onPress: shut },
+                    // The home stays where it is.
+                    ...(first
+                      ? []
+                      : [
+                          {
+                            title: one.pinned ? "Unpin" : "Pin",
+                            icon: one.pinned ? "pin-off" : "pin",
+                            onPress: () =>
+                              go((b) => pin(b, group, one.id, !one.pinned)),
+                          },
+                          {
+                            title:
+                              browse.groups.length > 1
+                                ? group
+                                  ? "Move to the left"
+                                  : "Move to the right"
+                                : "Put beside",
+                            icon: "columns-2",
+                            onPress: () => go((b) => across(b, group, one.id)),
+                          },
+                          { divider: true } as const,
+                          { title: "Close", icon: "x", onPress: shut },
+                        ]),
                     ...(list.length > 1
                       ? [
                           {
@@ -476,15 +477,11 @@ const Strip = memo(function Strip({
           size="icon-sm"
           aria-label="New tab"
           title={`New tab  ${keyLabel(appKeys("T"))}`}
-          onClick={() => go((b) => add(show(b, group, front), "/"))}
+          onClick={() => go((b) => add(show(b, group, front), START))}
         >
           <PlusIcon />
         </Button>
       </span>
-      <div
-        ref={slot}
-        className="ml-auto flex h-full shrink-0 items-center gap-1 pr-2.5 pl-2"
-      />
     </div>
   );
 });
@@ -506,17 +503,6 @@ export function TabPanes({
   lead?: ReactNode;
 }) {
   const { browse, go } = tabs;
-  const [slots, setSlots] = useState<(HTMLElement | null)[]>([null, null]);
-  const refs = useMemo(
-    () =>
-      [0, 1].map(
-        (group) => (el: HTMLElement | null) =>
-          setSlots((was) =>
-            was[group] === el ? was : was.map((x, i) => (i === group ? el : x)),
-          ),
-      ),
-    [],
-  );
   const [aimed, aim] = useState(false);
   const previous = useRef(browse);
   const focused = useRef(new Map<string, HTMLElement>());
@@ -572,13 +558,7 @@ export function TabPanes({
           >
             <div className="flex shrink-0 items-center bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
               {group === 0 && lead}
-              <Strip
-                tabs={tabs}
-                group={group}
-                label={label}
-                slot={refs[group]!}
-                aim={aim}
-              />
+              <Strip tabs={tabs} group={group} label={label} aim={aim} />
               {group === browse.groups.length - 1 && <WindowControls />}
             </div>
             {list
@@ -591,7 +571,7 @@ export function TabPanes({
                     key={tab.id}
                     mode={front || inRoom(tab) ? "visible" : "hidden"}
                   >
-                    <Slot.Provider value={{ el: slots[group]!, front }}>
+                    <InTab.Provider value>
                       <div
                         role="tabpanel"
                         id={`page-${tab.id}`}
@@ -608,7 +588,7 @@ export function TabPanes({
                       >
                         {page(pathOf(tab), group)}
                       </div>
-                    </Slot.Provider>
+                    </InTab.Provider>
                   </Activity>
                 );
               })}

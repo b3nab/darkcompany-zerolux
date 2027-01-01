@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { cn } from "cn";
-import { TabActions, useInTab } from "./strip";
-import { ViewDock, ViewHead, viewPlace } from "./view";
+import { useInTab } from "./strip";
+import { ViewHead } from "./view";
 import { buttonVariants } from "@/components/ui/button";
 
 /** What the window puts at the ends of a page's head: the list's button, and closing the pane. */
@@ -28,36 +28,15 @@ export function PageHead({
   /** Next to its name: which of its sides one looks at. */
   beside?: ReactNode;
 }) {
-  const where = viewPlace.use();
-  const inTab = useInTab();
-  if (inTab && where === "now")
-    return (
-      <TabActions>
-        {beside}
-        {children}
-      </TabActions>
-    );
-  if (inTab && !children) return null;
-  if (inTab)
-    return (
-      <>
-        <ViewHead
-          title={String(title)}
-          detail={beside}
-          actions={children}
-          className={column}
-        />
-        <ViewDock
-          over
-          actions={
-            <>
-              {beside}
-              {children}
-            </>
-          }
-        />
-      </>
-    );
+  if (useInTab())
+    return children ? (
+      <ViewHead
+        title={String(title)}
+        detail={beside}
+        actions={children}
+        className={column}
+      />
+    ) : null;
   return (
     <header
       className={cn(

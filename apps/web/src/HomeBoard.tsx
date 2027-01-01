@@ -14,8 +14,8 @@ import { Coming } from "@/components/coming";
 import { cn } from "cn";
 import { homeWith, sessionName, useExtensions } from "@zerolux/chat";
 import { WithMenu, openContextMenu } from "./native-menus";
-import { TabActions, useInTab } from "./strip";
-import { ViewDock, ViewHead, viewPlace } from "./view";
+import { useInTab } from "./strip";
+import { ViewHead } from "./view";
 import { first, sizeNames, sizes, useKinds } from "./widgets";
 import type { Home, Item, Kind, Size } from "./widgets";
 import { Button } from "@/components/ui/button";
@@ -164,7 +164,6 @@ export function HomeBoard({
   };
 
   const inTab = useInTab();
-  const where = viewPlace.use();
   const choices = editing ? (
     <>
       <Button
@@ -193,22 +192,22 @@ export function HomeBoard({
   );
   return (
     <>
-      {inTab && where === "now" && <TabActions>{choices}</TabActions>}
-      <ViewHead
-        title={new Date().toLocaleDateString(undefined, {
-          weekday: "long",
-          day: "numeric",
-          month: "long",
-        })}
-        actions={choices}
-        className="max-w-330"
-        pad="px-6"
-      />
-      <ViewDock over="box" actions={choices} />
+      {inTab && (
+        <ViewHead
+          title={new Date().toLocaleDateString(undefined, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+          })}
+          actions={choices}
+          className="max-w-330"
+          pad="px-6"
+        />
+      )}
       {/* As many columns as the page has room for, and the same while one chooses what to add:
           what one arranges is what one gets. */}
       <div ref={measure} className="relative flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-5 pb-48 in-data-[view=edge]:pt-1">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-3 pb-48">
           <motion.div
             ref={grid}
             role="list"

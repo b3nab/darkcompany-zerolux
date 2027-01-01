@@ -1418,3 +1418,53 @@ test("the ways taken from an input: an arrow shows the other with what followed 
   expect(shown()).toContain("answer-two");
   expect(shown()).not.toContain("answer-one");
 });
+
+test("in a tab, what a session opens beside itself is at its edge: one at a time, each in its place", async () => {
+  const { TabPanes } = await import("./strip");
+  const { home, startWith } = await import("./browse");
+  const chat = chatOf([fixture({ id: "edge" })]);
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () =>
+    root!.render(
+      <MemoryRouter>
+        <TabPanes
+          tabs={{ browse: home(startWith("/console/edge")), go: () => {} }}
+          label={() => ({ title: "Fixture", mark: null })}
+          page={() => (
+            <SessionView
+              session={chat.sessions[0]!}
+              chat={chat}
+              actors={people}
+              busy={false}
+              perform={async () => true}
+            />
+          )}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+  const edge = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-beside]")].map(
+      (button) => [
+        button.dataset.beside,
+        button.getAttribute("aria-pressed") === "true",
+      ],
+    );
+  const keys = edge().map(([key]) => key as string);
+  expect(keys).toContain("about");
+  expect(keys).toContain("files");
+  const only = (open?: string) => keys.map((key) => [key, key === open]);
+  expect(edge()).toEqual(only());
+  for (const key of ["about", "files"]) {
+    await click(document.querySelector(`[data-beside="${key}"]`));
+    expect(edge()).toEqual(only(key));
+  }
+  // The same button puts it away.
+  await click(document.querySelector('[data-beside="files"]'));
+  expect(edge()).toEqual(only());
+  // Nothing of the session is among the tabs.
+  expect(
+    document.querySelectorAll('[role="tablist"] ~ * [aria-pressed]').length,
+  ).toBe(0);
+});
