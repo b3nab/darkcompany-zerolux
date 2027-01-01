@@ -28,9 +28,11 @@ import time
 import uuid
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 
 import catalog
+import telling
 from designing import Designer
 from downloads import Downloads
 from engines import EngineError
@@ -182,6 +184,17 @@ def transcribe(input: dict, caller: dict) -> dict:
         voices.stay()
     audio = decode(base64.b64decode(input["audio"]))
     return ears.hear(audio, vocabulary())
+
+
+@extension.action(
+    "voiced", "Voiced", "How many seconds of a sound hold a voice, and not a noise",
+    input={"type": "object", "required": ["sound"], "properties": {
+        "sound": {"type": "string", "description": "Base64 16-bit mono at 16 kHz"},
+    }},
+)
+def voiced(input: dict, caller: dict) -> dict:
+    sound = np.frombuffer(base64.b64decode(input["sound"]), dtype="<i2").astype(np.float32) / 32768
+    return {"seconds": round(telling.voiced(sound), 3)}
 
 
 @extension.action("prepare", "Prepare", "Load the transcription model, as a microphone opens; asked "

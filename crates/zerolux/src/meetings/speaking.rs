@@ -1,7 +1,7 @@
 //! The invited agents speak in a meeting: what each writes in its conversation is said by
 //! Voice, a sentence at a time and heard while Voice makes it, from a connection of the agent's
-//! own in the room. They speak one after another, as their messages were written; a person who
-//! starts speaking stops them.
+//! own in the room. They speak one after another, as their messages were written. A sound over
+//! them lowers them, a person's voice holds them, and words stop them: see `floor`.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -26,7 +26,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::{CONNECT_TIMEOUT, Meetings, RETRY};
+use super::{CONNECT_TIMEOUT, Meetings, RETRY, floor};
 use crate::extensions::{Caller, Extensions};
 
 /// The extension that hears and speaks.
@@ -41,6 +41,15 @@ const AHEAD: usize = 64;
 /// The sound Voice makes: a voice is published for it before the first is there.
 const RATE: u32 = 24_000;
 const CHANNELS: u32 = 1;
+/// How much of it is played at once, in ms: between one and the next it hears who speaks over it.
+const STEP_MS: u32 = 20;
+/// What is said again as it goes on after it was held, in ms: a little of what was heard, after
+/// what was still to play.
+const AGAIN_MS: u32 = 300;
+/// How loud it is under a sound, and how much it may change in a step, down and up.
+const LOW: f32 = 0.25;
+const DOWN: f32 = 0.4;
+const UP: f32 = 0.12;
 /// How long before a voice whose publication failed is published again.
 const PUBLISH_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -65,6 +74,8 @@ pub(super) struct Meeting {
     pub room: String,
     /// The language its people were last heard in.
     pub heard: Arc<Shared<Option<String>>>,
+    /// Who speaks over its agents.
+    pub floor: Arc<floor::Floor>,
 }
 
 /// An agent's connection to the room while it has one, and the voice it publishes there
@@ -105,12 +116,19 @@ enum Piece {
 
 /// Voice, as asked for one agent of a meeting.
 #[derive(Clone)]
-struct Asked {
+pub(super) struct Asked {
     extensions: Arc<Extensions>,
     caller: Caller,
 }
 
 impl Asked {
+    /// Something asked many times a second: no call of its own in what is recorded.
+    pub(super) async fn ask(&self, action: &str, input: Value) -> anyhow::Result<Value> {
+        self.extensions
+            .go_on(&self.caller, VOICE, action, input)
+            .await
+    }
+
     async fn run(&self, action: &str, input: Value) -> anyhow::Result<Value> {
         self.extensions
             .run(self.caller.clone(), VOICE, action, input)
@@ -188,13 +206,7 @@ struct Speech {
 impl Speech {
     async fn more(&self) -> anyhow::Result<Value> {
         self.voice
-            .extensions
-            .go_on(
-                &self.voice.caller,
-                VOICE,
-                "say_more",
-                json!({ "speech": self.id }),
-            )
+            .ask("say_more", json!({ "speech": self.id }))
             .await
     }
 }
@@ -207,11 +219,7 @@ impl Drop for Speech {
         let (voice, speech) = (self.voice.clone(), std::mem::take(&mut self.id));
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                let input = json!({ "speech": speech });
-                let _ = voice
-                    .extensions
-                    .go_on(&voice.caller, VOICE, "say_stop", input)
-                    .await;
+                let _ = voice.ask("say_stop", json!({ "speech": speech })).await;
             });
         }
     }
@@ -223,7 +231,6 @@ impl Meetings {
         self,
         meeting: Arc<Meeting>,
         mut woken: broadcast::Receiver<()>,
-        mut interrupted: watch::Receiver<u64>,
         mut stop: watch::Receiver<bool>,
     ) {
         let mut lines: HashMap<String, (Arc<Line>, JoinHandle<()>)> = HashMap::new();
@@ -242,7 +249,10 @@ impl Meetings {
         let mut queue: VecDeque<(String, String)> = VecDeque::new();
         let mut saying: Option<Saying> = None;
         let mut refresh = true;
+        let mut floor = meeting.floor.follow();
+        let mut taken = 0;
         loop {
+            meeting.floor.speaks(saying.is_some());
             if refresh {
                 refresh = false;
                 last = self
@@ -262,7 +272,7 @@ impl Meetings {
                 }
                 continue;
             }
-            // Whether a person started speaking.
+            // Whether a person took the floor.
             let spoken_over = tokio::select! {
                 () = async { saying.as_mut().expect("saying").await }, if saying.is_some() => {
                     saying = None;
@@ -275,14 +285,17 @@ impl Meetings {
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 },
-                changed = interrupted.changed() => match changed {
-                    Ok(()) => true,
+                changed = floor.changed() => match changed {
+                    Ok(()) => {
+                        let now = floor.borrow_and_update().taken();
+                        std::mem::replace(&mut taken, now) != now
+                    }
                     Err(_) => break,
                 },
                 _ = stop.wait_for(|stopped| *stopped) => break,
             };
             if spoken_over {
-                // A person speaks: what the agents were saying stops, and what waited.
+                // A person spoke: what the agents were saying stops, and what waited.
                 saying = None;
                 queue.clear();
                 for (line, _) in lines.values() {
@@ -404,7 +417,7 @@ impl Meetings {
     }
 
     /// Voice as asked for the meeting, or for an agent in it, while the kernel runs.
-    fn voice(&self, meeting: &Meeting, agent: Option<&str>) -> Option<Asked> {
+    pub(super) fn voice(&self, meeting: &Meeting, agent: Option<&str>) -> Option<Asked> {
         Some(Asked {
             extensions: self.runtime()?.extensions.clone(),
             caller: Caller {
@@ -510,17 +523,22 @@ impl Meetings {
                 }
             }
         };
-        tokio::join!(make, play(&line, said));
+        tokio::join!(make, play(&line, said, meeting.floor.follow()));
     }
 }
 
 /// Plays what an agent says as it comes, each sentence with its subtitle.
-async fn play(line: &Line, mut said: mpsc::Receiver<Piece>) {
+async fn play(
+    line: &Line,
+    mut said: mpsc::Receiver<Piece>,
+    mut floor: watch::Receiver<floor::State>,
+) {
     // While the first is made. One that fails is tried again as a sentence starts.
     let _ = published(line, RATE, CHANNELS).await;
     let mut voice = None;
+    let mut played = Played::default();
     while let Some(piece) = said.recv().await {
-        let played = async {
+        let heard = async {
             match piece {
                 Piece::Sentence {
                     text,
@@ -528,6 +546,7 @@ async fn play(line: &Line, mut said: mpsc::Receiver<Piece>) {
                     channels,
                 } => {
                     voice = None;
+                    played.last.clear();
                     let (room, now) = published(line, rate, channels).await?;
                     let track = now.track.to_string();
                     voice = Some(now);
@@ -537,26 +556,92 @@ async fn play(line: &Line, mut said: mpsc::Receiver<Piece>) {
                     let Some(voice) = &voice else {
                         return Ok(());
                     };
-                    voice
-                        .source
-                        .capture_frame(&AudioFrame {
-                            samples_per_channel: samples.len() as u32 / voice.channels,
-                            data: samples.into(),
-                            sample_rate: voice.rate,
-                            num_channels: voice.channels,
-                        })
-                        .await
-                        .context("Play an agent's voice")
+                    played.sound(voice, &samples, &mut floor).await
                 }
             }
         };
-        if let Err(error) = played.await {
+        if let Err(error) = heard.await {
             tracing::warn!(
                 error = format!("{error:#}"),
                 "An agent's sentence not played"
             );
         }
     }
+}
+
+/// What was played last, and how loud.
+struct Played {
+    last: VecDeque<i16>,
+    gain: f32,
+}
+
+impl Default for Played {
+    fn default() -> Self {
+        Self {
+            last: VecDeque::new(),
+            gain: 1.0,
+        }
+    }
+}
+
+impl Played {
+    /// Plays some sound as the floor lets it: lower under a sound, held under a voice, then
+    /// again from a little before where it was held.
+    async fn sound(
+        &mut self,
+        voice: &Voice,
+        samples: &[i16],
+        floor: &mut watch::Receiver<floor::State>,
+    ) -> anyhow::Result<()> {
+        let of = |ms: u32| (voice.rate * ms / 1000 * voice.channels) as usize;
+        let mut ahead: VecDeque<i16> = samples.iter().copied().collect();
+        while !ahead.is_empty() {
+            if floor.borrow_and_update().held() {
+                voice.source.clear_buffer();
+                floor
+                    .wait_for(|state| !state.held())
+                    .await
+                    .context("The meeting ended")?;
+                for sample in std::mem::take(&mut self.last).into_iter().rev() {
+                    ahead.push_front(sample);
+                }
+                self.gain = 0.0;
+            }
+            let target = if floor.borrow().lowered() { LOW } else { 1.0 };
+            let step: Vec<i16> = ahead.drain(..of(STEP_MS).min(ahead.len())).collect();
+            self.last.extend(&step);
+            let kept = of(QUEUE_MS + AGAIN_MS);
+            self.last.drain(..self.last.len().saturating_sub(kept));
+            let from = self.gain;
+            self.gain = target.clamp(from - DOWN, from + UP);
+            voice
+                .source
+                .capture_frame(&AudioFrame {
+                    samples_per_channel: step.len() as u32 / voice.channels,
+                    data: faded(&step, from, self.gain).into(),
+                    sample_rate: voice.rate,
+                    num_channels: voice.channels,
+                })
+                .await
+                .context("Play an agent's voice")?;
+        }
+        Ok(())
+    }
+}
+
+/// Samples as loud as `from` at their start and `to` at their end.
+fn faded(samples: &[i16], from: f32, to: f32) -> Vec<i16> {
+    if from == 1.0 && to == 1.0 {
+        return samples.to_vec();
+    }
+    let long = samples.len() as f32;
+    samples
+        .iter()
+        .enumerate()
+        .map(|(at, sample)| {
+            (f32::from(*sample) * (from + (to - from) * at as f32 / long)).round() as i16
+        })
+        .collect()
 }
 
 /// The sound of an answer of Voice's.

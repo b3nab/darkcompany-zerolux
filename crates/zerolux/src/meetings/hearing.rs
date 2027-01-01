@@ -32,8 +32,10 @@ const SILENCE: f32 = -70.0;
 /// What the cut hears.
 #[derive(Debug, PartialEq)]
 pub enum Heard {
-    /// Someone started speaking.
+    /// A sound started, perhaps someone who speaks.
     Started,
+    /// It was no phrase: too short, or flat.
+    Nothing,
     /// A phrase they said, at `RATE`, mono.
     Phrase(Vec<i16>),
 }
@@ -142,16 +144,25 @@ impl Cutter {
         phrase.samples.truncate(phrase.samples.len() - tail * FRAME);
         let voiced = &phrase.levels[phrase.before..phrase.levels.len() - phrase.quiet];
         if voiced.is_empty() {
+            heard.push(Heard::Nothing);
             return true;
         }
         if spread(voiced) < SPREAD {
             self.floor = Some(percentile(voiced, 0.1));
+            heard.push(Heard::Nothing);
             return false;
         }
-        if voiced.len() >= SHORTEST {
-            heard.push(Heard::Phrase(phrase.samples));
-        }
+        heard.push(if voiced.len() >= SHORTEST {
+            Heard::Phrase(phrase.samples)
+        } else {
+            Heard::Nothing
+        });
         true
+    }
+
+    /// The sound going on, a little of what came before it first; none while it is quiet.
+    pub fn going(&self) -> Option<&[i16]> {
+        self.phrase.as_ref().map(|phrase| &phrase.samples[..])
     }
 }
 
@@ -243,7 +254,7 @@ mod tests {
             .iter()
             .filter_map(|h| match h {
                 Heard::Phrase(samples) => Some(samples.len() as f32 / RATE as f32),
-                Heard::Started => None,
+                Heard::Started | Heard::Nothing => None,
             })
             .collect()
     }
@@ -274,10 +285,8 @@ mod tests {
     #[test]
     fn silence_and_a_constant_sound_say_nothing() {
         for hiss in [None, Some(-60.0), Some(-30.0), Some(-10.0)] {
-            assert!(
-                heard(&[sound(6.0, None, hiss, false)]).is_empty(),
-                "{hiss:?}"
-            );
+            let heard = heard(&[sound(6.0, None, hiss, false)]);
+            assert!(phrases(&heard).is_empty(), "{hiss:?}: {heard:?}");
         }
         // A hum that starts after silence and stays is not a phrase either.
         let heard = heard(&[

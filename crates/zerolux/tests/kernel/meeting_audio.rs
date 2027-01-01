@@ -488,64 +488,134 @@ async fn a_person_who_speaks_stops_the_agent_and_its_message_stays_whole() {
     kernel.stop().await;
 }
 
+/// An agent in a meeting whose Voice says each sentence in two halves, the second only once the
+/// test lets it, and tells a sound as the test says.
+struct Flowing {
+    kernel: Kernel,
+    chat: String,
+    agent: String,
+    token: String,
+    other: Listener,
+    person: Person,
+}
+
+impl Flowing {
+    async fn start() -> Option<Self> {
+        let kernel = kernel_with(Some("voice-flowing")).await?;
+        let (meeting, agent, token) = with_agent(&kernel).await;
+        let id = meeting["id"].as_str().unwrap();
+        let other = Listener::enter(&kernel, id, Some(agent.clone())).await;
+        let person = Person::enter(&kernel, id).await;
+        // The kernel takes a moment to hear a microphone just shared.
+        person.say(sound(3.0, None, None)).await;
+        Some(Self {
+            chat: meeting["chat_id"].as_str().unwrap().to_owned(),
+            kernel,
+            agent,
+            token,
+            other,
+            person,
+        })
+    }
+
+    async fn ask(&self, action: &str, input: Value) -> Value {
+        let path = format!("/ext/zerolux.voice/{action}");
+        self.kernel.post(&path, input).await["result"].clone()
+    }
+
+    /// The agent says `text`, and is heard: how many subtitles it has by then.
+    async fn says(&self, text: &str, subtitles: usize) {
+        answer(&self.kernel, &self.chat, &self.token, text).await;
+        until("the agent's words", Duration::from_secs(40), async || {
+            self.said() == subtitles && self.ask("state", json!({})).await["holding"] == 1
+        })
+        .await;
+    }
+
+    /// The agent's subtitles.
+    fn said(&self) -> usize {
+        let subtitles = self.other.subtitles();
+        subtitles
+            .iter()
+            .filter(|subtitle| subtitle.0.starts_with(&self.agent))
+            .count()
+    }
+
+    async fn messages(&self) -> usize {
+        messages(&self.kernel, &self.chat).await.len()
+    }
+
+    async fn stop(self) {
+        self.person.leave().await;
+        self.other.leave().await;
+        self.kernel.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_is_heard_while_its_sentence_is_made_and_one_spoken_over_is_not_made_further() {
-    let Some(kernel) = kernel_with(Some("voice-flowing")).await else {
+async fn an_agent_is_heard_while_its_sentence_is_made_and_words_over_it_stop_it() {
+    let Some(call) = Flowing::start().await else {
         return;
     };
-    let (meeting, agent, token) = with_agent(&kernel).await;
-    let (id, chat) = (
-        meeting["id"].as_str().unwrap(),
-        meeting["chat_id"].as_str().unwrap(),
-    );
-    let other = Listener::enter(&kernel, id, Some(agent.clone())).await;
-    let person = Person::enter(&kernel, id).await;
-    let go = async || kernel.post("/ext/zerolux.voice/go", json!({})).await["result"].clone();
-
-    answer(&kernel, chat, &token, "The plan is ready.").await;
-    until("the first half", Duration::from_secs(40), async || {
-        other.voice().is_some()
-    })
-    .await;
+    call.says("The plan is ready.", 1).await;
     // It is heard, and the rest of it is not made yet.
-    until("its subtitle", Duration::from_secs(5), async || {
-        other.subtitles().len() == 1
+    until("the first half", Duration::from_secs(10), async || {
+        call.other.voice().is_some()
     })
     .await;
-    assert_eq!(go().await["holding"], 1);
+    call.ask("go", json!({})).await;
     until("the other half", Duration::from_secs(10), async || {
-        let (first, last) = other.voice().unwrap();
+        let (first, last) = call.other.voice().unwrap();
         last - first > Duration::from_millis(700)
     })
     .await;
-    assert_eq!(go().await, json!({ "holding": 0, "stopped": 0 }));
 
-    answer(&kernel, chat, &token, "We start on Monday. Then we rest.").await;
-    until("the next sentence", Duration::from_secs(20), async || {
-        other.subtitles().len() == 2
-    })
-    .await;
-    person.say(sound(1.5, Some(-20.0), None)).await;
+    call.says("We start on Monday. Then we rest.", 2).await;
+    call.person.say(sound(1.5, Some(-20.0), None)).await;
     // Voice hears that nobody wants the rest; the sentence after it is never begun.
     until(
         "the sentence stopped",
-        Duration::from_secs(10),
-        async || go().await["stopped"] == 1,
+        Duration::from_secs(15),
+        async || call.ask("state", json!({})).await == json!({ "holding": 0, "stopped": 1 }),
     )
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(go().await, json!({ "holding": 0, "stopped": 1 }));
+    assert_eq!(call.said(), 2);
+    assert_eq!(call.messages().await, 3);
+    call.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_noise_and_a_nod_stop_no_agent_and_a_noise_is_nobodys_message() {
+    let Some(call) = Flowing::start().await else {
+        return;
+    };
+    call.says("The plan is ready. We start on Monday.", 1).await;
+    // A noise as long as words, which a model would write as some.
+    call.ask("hears", json!({ "seconds": 0.0, "text": "Thank you." }))
+        .await;
+    call.person.say(sound(1.5, Some(-20.0), None)).await;
+    call.person.say(sound(1.5, None, None)).await;
+    assert_eq!(call.messages().await, 1);
+    // One who follows: their word is written, and the agent goes on.
+    call.ask("hears", json!({ "seconds": 1.0, "text": "Sì, ok." }))
+        .await;
+    call.person.say(sound(1.5, Some(-20.0), None)).await;
+    until("the nod written", Duration::from_secs(15), async || {
+        call.messages().await == 2
+    })
+    .await;
     assert_eq!(
-        other
-            .subtitles()
-            .iter()
-            .filter(|s| s.0.starts_with(&agent))
-            .count(),
-        2
+        call.ask("state", json!({})).await,
+        json!({ "holding": 1, "stopped": 0 })
     );
-    person.leave().await;
-    other.leave().await;
-    kernel.stop().await;
+    let before = Instant::now();
+    call.ask("go", json!({})).await;
+    until("the next sentence", Duration::from_secs(15), async || {
+        call.said() == 2 && call.other.voice().is_some_and(|(_, last)| last > before)
+    })
+    .await;
+    call.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
