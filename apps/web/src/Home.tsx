@@ -77,7 +77,7 @@ const chip =
   "flex h-7 max-w-52 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent [&>svg]:size-3.5 [&>svg]:shrink-0";
 
 /** A choice in sight, one of a few. */
-const tile =
+export const tile =
   "flex min-w-0 items-center gap-2.5 rounded-xl text-[14px] ring-1 ring-border transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-foreground/7 aria-pressed:ring-foreground/45";
 
 /**

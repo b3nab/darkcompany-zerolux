@@ -755,8 +755,13 @@ function Window({
               reading
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
-                <PageHead title="New chat" />
-                <Page>
+                {!wide && <PageHead title="New chat" />}
+                <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-[11vh] pb-10 max-md:pt-4">
+                  {wide && (
+                    <h1 className="mx-auto mb-7 w-full max-w-170 text-[22px] font-medium tracking-[-0.01em]">
+                      New chat
+                    </h1>
+                  )}
                   <NewConversation
                     chat={chat}
                     actors={actors}
@@ -766,7 +771,7 @@ function Window({
                     open={showChat}
                     hire={hire}
                   />
-                </Page>
+                </div>
               </div>
             )
           }
