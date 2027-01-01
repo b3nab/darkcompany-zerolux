@@ -22,7 +22,8 @@ use livekit::{
     },
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
     sea_query::{Expr, OnConflict},
 };
 use serde::Serialize;
@@ -46,6 +47,7 @@ use crate::{
 mod floor;
 mod hearing;
 mod speaking;
+mod turns;
 
 use speaking::{Meeting as Heard, VOICE, subtitle};
 
@@ -57,6 +59,8 @@ const VOICE_SAYS: f64 = 0.12;
 /// Voice cannot tell, how long it lasts before it is taken for a voice.
 const ASKED: usize = hearing::RATE as usize * 3 / 20;
 const LASTS: usize = hearing::RATE as usize;
+/// How often what people are saying is looked at, for who is done.
+const AGAIN: Duration = Duration::from_millis(250);
 /// With no person left in its room for this long, a meeting ends.
 const DEPARTURE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_secs(5);
@@ -400,6 +404,20 @@ impl Store {
             .into_iter()
             .filter(|one| agents.contains(one))
             .collect())
+    }
+
+    /// The language a person writes in, by their last messages; none when they do not tell.
+    async fn writes_in(&self, actor: &str) -> Option<&'static str> {
+        let written = messages::Entity::find()
+            .filter(messages::Column::WorkspaceId.eq(&self.workspace))
+            .filter(messages::Column::AuthorId.eq(actor))
+            .order_by_desc(messages::Column::CreatedAt)
+            .limit(30)
+            .all(&self.db)
+            .await
+            .ok()?;
+        let all: Vec<String> = written.into_iter().map(|message| message.text).collect();
+        speaking::text_language(&all.join("\n"))
     }
 
     /// The last message of a conversation now, by its number.
@@ -809,37 +827,107 @@ impl Meetings {
         }
     }
 
-    /// Each phrase a person said, in turn: Voice writes it, it becomes their message in the
-    /// meeting's conversation, and its subtitle reaches the room. Without Voice, or with
-    /// Voice refusing, the meeting goes on without it.
+    /// Each phrase a person said, in turn: Voice writes it, its subtitle reaches the room, and
+    /// what they said until they are done becomes their message in the meeting's conversation.
+    /// Without Voice, or with Voice refusing, the meeting goes on without it.
     async fn transcribe(
         self,
         meeting: Arc<Heard>,
         room: Arc<Room>,
         mut said: mpsc::UnboundedReceiver<Said>,
     ) {
-        while let Some(said) = said.recv().await {
-            if let Err(error) = self.transcribed(&meeting, &room, said).await {
-                tracing::warn!(
-                    meeting = meeting.id,
-                    error = format!("{error:#}"),
-                    "A phrase said in a meeting was not written"
-                );
+        let mut floor = meeting.floor.follow();
+        let mut languages: HashMap<String, turns::Language> = HashMap::new();
+        let mut saying = Saying {
+            meetings: self.clone(),
+            chat: meeting.chat.clone(),
+            turns: turns::Turns::default(),
+        };
+        loop {
+            let due = {
+                let (state, now) = (floor.borrow_and_update(), Instant::now());
+                // Looked at again meanwhile: a sound that is no voice says nothing as it lasts.
+                saying
+                    .turns
+                    .due(|actor| state.hears(actor, now))
+                    .or((!saying.turns.is_empty()).then(|| now + AGAIN))
+            };
+            tokio::select! {
+                phrase = said.recv() => {
+                    let Some(phrase) = phrase else { break };
+                    let (actor, ended) = (phrase.actor.clone(), phrase.ended);
+                    if !languages.contains_key(&actor) {
+                        let written = self.0.store.writes_in(&actor).await;
+                        languages.insert(actor.clone(), turns::Language::of(written));
+                    }
+                    let language = languages.get_mut(&actor).expect("language");
+                    match self.transcribed(&meeting, &room, phrase, language).await {
+                        Ok(Some(text)) => saying.turns.heard(&actor, &text, ended),
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(
+                            meeting = meeting.id,
+                            error = format!("{error:#}"),
+                            "A phrase said in a meeting was not written"
+                        ),
+                    }
+                }
+                changed = floor.changed() => if changed.is_err() { break },
+                () = until(due) => {}
             }
+            let done = {
+                let (state, now) = (floor.borrow(), Instant::now());
+                saying.turns.done(now, |actor| state.hears(actor, now))
+            };
+            for (actor, text) in done {
+                self.tell(&meeting.chat, &actor, text).await;
+            }
+        }
+        for (actor, text) in saying.turns.rest() {
+            self.tell(&meeting.chat, &actor, text).await;
         }
     }
 
-    async fn transcribed(&self, meeting: &Heard, room: &Room, said: Said) -> anyhow::Result<()> {
+    /// What a person said is their message in the meeting's conversation: as any of theirs, its
+    /// agents hear it, and a stopped session goes on.
+    async fn tell(&self, chat: &str, actor: &str, text: String) {
+        let who = ChatIdentity::person(actor);
+        let message = SendChatMessage {
+            id: Uuid::new_v4().to_string(),
+            text,
+            reply_to_delivery_id: None,
+        };
+        if let Err(error) = self.0.store.send_chat_message(&who, chat, message).await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "What a person said in a meeting was not kept"
+            );
+            return;
+        }
+        if let Some(runtime) = self.runtime() {
+            runtime.changed();
+            runtime.wake_members(&who, chat).await;
+        }
+    }
+
+    /// What one phrase says, its subtitle sent to the room; none when it says nothing.
+    async fn transcribed(
+        &self,
+        meeting: &Heard,
+        room: &Room,
+        said: Said,
+        language: &mut turns::Language,
+    ) -> anyhow::Result<Option<String>> {
         let Said {
             actor,
             track,
             samples,
             sound,
+            ..
         } = said;
         // A noise is no words: a model asked to write one makes them up.
         if let Some(seconds) = self.voiced(meeting, &samples).await {
             if seconds < VOICE_SAYS {
-                return Ok(());
+                return Ok(None);
             }
             // An agent waits for what was said before it speaks; one only followed goes on.
             if seconds >= VOICE_HOLDS || !sound.over_agent {
@@ -853,17 +941,26 @@ impl Meetings {
             ..Caller::default()
         };
         let audio = base64::engine::general_purpose::STANDARD.encode(hearing::wav(&samples));
+        let seconds = samples.len() as f64 / f64::from(hearing::RATE);
+        let mut input = json!({ "audio": audio });
+        let told = language.told(seconds, Instant::now()).map(str::to_owned);
+        if let Some(told) = &told {
+            input["language"] = json!(told);
+        }
         let heard = runtime
             .extensions
-            .run(caller, VOICE, "transcribe", json!({ "audio": audio }))
+            .run(caller, VOICE, "transcribe", input)
             .await
             .context("Voice did not transcribe it")?;
         let text = heard["text"].as_str().unwrap_or_default().trim();
         if text.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        if let Some(language) = heard["language"].as_str() {
-            *meeting.heard.lock().expect("heard") = Some(language.to_owned());
+        if let Some(code) = heard["language"].as_str() {
+            if told.is_none() {
+                language.heard(code, seconds, Instant::now());
+            }
+            *meeting.heard.lock().expect("heard") = Some(told.unwrap_or_else(|| code.to_owned()));
         }
         // Words take the floor from the agent who speaks; one only followed goes on.
         if sound.over_agent && floor::nods(text) {
@@ -871,23 +968,10 @@ impl Meetings {
         } else {
             sound.words();
         }
-        let who = ChatIdentity::person(&actor);
-        self.0
-            .store
-            .send_chat_message(
-                &who,
-                &meeting.chat,
-                SendChatMessage {
-                    id: Uuid::new_v4().to_string(),
-                    text: text.to_owned(),
-                    reply_to_delivery_id: None,
-                },
-            )
-            .await?;
-        // As any message of theirs: its agents hear it, a stopped session goes on.
-        runtime.changed();
-        runtime.wake_members(&who, &meeting.chat).await;
-        subtitle(room, text, &track).await
+        if let Err(error) = subtitle(room, text, &track).await {
+            tracing::warn!(error = format!("{error:#}"), "A subtitle not sent");
+        }
+        Ok(Some(text.to_owned()))
     }
 
     /// How many seconds of a sound hold a voice, as Voice tells it; none where it cannot.
@@ -929,18 +1013,19 @@ impl Meetings {
                 match heard {
                     hearing::Heard::Started => {
                         asked = 0;
-                        sound = Some(Arc::new(meeting.floor.sound()));
+                        sound = Some(Arc::new(meeting.floor.sound(&actor)));
                     }
                     hearing::Heard::Nothing => sound = None,
-                    hearing::Heard::Phrase(samples) => {
+                    hearing::Heard::Phrase(samples, quiet) => {
                         let sound = sound
                             .take()
-                            .unwrap_or_else(|| Arc::new(meeting.floor.sound()));
+                            .unwrap_or_else(|| Arc::new(meeting.floor.sound(&actor)));
                         sound.ended();
                         let _ = phrases.send(Said {
                             actor: actor.clone(),
                             track: sid.clone(),
                             samples,
+                            ended: Instant::now() - quiet,
                             sound,
                         });
                     }
@@ -952,11 +1037,10 @@ impl Meetings {
             // Cut for its length, it goes on.
             let sound = sound.get_or_insert_with(|| {
                 asked = 0;
-                Arc::new(meeting.floor.sound())
+                Arc::new(meeting.floor.sound(&actor))
             });
             let ready = asking.as_ref().is_none_or(JoinHandle::is_finished);
-            if sound.is_voice() || !meeting.floor.spoken() || !ready || going.len() < asked + ASKED
-            {
+            if sound.is_voice() || !ready || going.len() < asked + ASKED {
                 continue;
             }
             asked = going.len();
@@ -1010,11 +1094,34 @@ impl Meetings {
     }
 }
 
+/// What people are still saying as their phrases are written: also when whoever writes them is
+/// stopped in the middle, nobody's words are lost.
+struct Saying {
+    meetings: Meetings,
+    chat: String,
+    turns: turns::Turns,
+}
+
+impl Drop for Saying {
+    fn drop(&mut self) {
+        let rest = self.turns.rest();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        for (actor, text) in rest {
+            let (meetings, chat) = (self.meetings.clone(), self.chat.clone());
+            runtime.spawn(async move { meetings.tell(&chat, &actor, text).await });
+        }
+    }
+}
+
 /// What a person said, to be written.
 struct Said {
     actor: String,
     track: String,
     samples: Vec<i16>,
+    /// When its last sound was heard.
+    ended: Instant,
     /// How the agents who speak take it, until it is written.
     sound: Arc<floor::Sound>,
 }

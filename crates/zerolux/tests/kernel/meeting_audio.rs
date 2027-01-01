@@ -83,6 +83,7 @@ fn sound(seconds: f32, db: Option<f32>, hiss: Option<f32>) -> Vec<i16> {
 struct Person {
     room: Room,
     source: NativeAudioSource,
+    microphone: LocalAudioTrack,
     track: String,
 }
 
@@ -101,7 +102,7 @@ impl Person {
         let published = room
             .local_participant()
             .publish_track(
-                LocalTrack::Audio(track),
+                LocalTrack::Audio(track.clone()),
                 TrackPublishOptions {
                     source: TrackSource::Microphone,
                     ..Default::default()
@@ -112,6 +113,7 @@ impl Person {
         Self {
             room,
             source,
+            microphone: track,
             track: published.sid().to_string(),
         }
     }
@@ -303,8 +305,11 @@ async fn what_a_person_says_becomes_their_messages_and_the_rooms_subtitles() {
     // The kernel takes a moment to hear a microphone just shared.
     person.say(sound(3.0, None, None)).await;
     person.say(sound(1.5, Some(-20.0), None)).await;
-    person.say(sound(1.0, None, None)).await;
+    // They draw breath, and go on: one message. Then they are done, and say another thing.
+    person.say(sound(0.7, None, None)).await;
     person.say(sound(2.0, Some(-20.0), None)).await;
+    person.say(sound(3.0, None, None)).await;
+    person.say(sound(1.0, Some(-20.0), None)).await;
     person.say(sound(1.0, None, None)).await;
 
     until(
@@ -314,13 +319,19 @@ async fn what_a_person_says_becomes_their_messages_and_the_rooms_subtitles() {
     )
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(messages(&kernel, chat).await.len(), 2);
-    for message in messages(&kernel, chat).await {
-        assert_eq!(message["author_id"], owner.as_str());
-        assert_eq!(message["text"], HEARD);
-    }
-    until("two subtitles", Duration::from_secs(10), async || {
-        other.subtitles().len() == 2
+    let written = messages(&kernel, chat).await;
+    assert!(
+        written
+            .iter()
+            .all(|message| message["author_id"] == owner.as_str())
+    );
+    let texts: Vec<&str> = written
+        .iter()
+        .map(|message| message["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, [format!("{HEARD} {HEARD}"), HEARD.to_owned()]);
+    until("three subtitles", Duration::from_secs(10), async || {
+        other.subtitles().len() == 3
     })
     .await;
     for (_, text, attributes) in other.subtitles() {
@@ -674,6 +685,35 @@ async fn a_person_who_leaves_as_they_finish_a_phrase_still_has_it_written() {
     assert_eq!(written.len(), 1, "{written:?}");
     assert_eq!(written[0]["author_id"], owner.as_str());
     other.leave().await;
+    kernel.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_who_mutes_as_they_finish_a_phrase_has_it_written_and_the_next_one_too() {
+    let Some(kernel) = kernel(true).await else {
+        return;
+    };
+    let meeting = kernel.start_meeting("Planning").await;
+    let (id, chat) = (
+        meeting["id"].as_str().unwrap(),
+        meeting["chat_id"].as_str().unwrap(),
+    );
+    let person = Person::enter(&kernel, id).await;
+    // The kernel takes a moment to hear a microphone just shared. Then, as with Space held: they
+    // talk, and are muted with the last word.
+    person.say(sound(3.0, None, None)).await;
+    for said in 1..=2 {
+        person.microphone.unmute();
+        person.say(sound(2.0, Some(-20.0), None)).await;
+        person.microphone.mute();
+        until(
+            "what they said before muting",
+            Duration::from_secs(20),
+            async || messages(&kernel, chat).await.len() == said,
+        )
+        .await;
+    }
+    person.leave().await;
     kernel.stop().await;
 }
 
