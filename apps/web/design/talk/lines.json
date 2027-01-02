@@ -1,15 +1,49 @@
 {
   "ok": ["Va bene.", "Scurisco lo sfondo e rifaccio il titolo sopra."],
-  "dark": ["Fatto.", "Lo sfondo ora è quasi nero, e il titolo si legge meglio.", "I due file cambiati li trovi sullo schermo."],
+  "dark": [
+    "Fatto.",
+    "Lo sfondo ora è quasi nero, e il titolo si legge meglio.",
+    "I due file cambiati li trovi sullo schermo."
+  ],
   "leave": ["Va bene, il titolo lo lascio com'era."],
-  "phone": ["Sul telefono il titolo va a capo su tre righe.", "Posso portarlo a due, stringendo un po' il carattere.", "Lo faccio?"],
-  "long": ["Lo stringo e lancio tutti i test.", "Ci vorrà qualche minuto.", "Ti avviso quando ho finito, o se mi serve qualcosa."],
-  "tests": ["Ho finito.", "I test sono passati tutti, quarantadue.", "Il titolo ora sta su due righe."],
-  "asks": ["Mi serve il tuo permesso.", "Vorrei installare un browser per le prove.", "Consento una volta, oppure no?"],
+  "phone": [
+    "Sul telefono il titolo va a capo su tre righe.",
+    "Posso portarlo a due, stringendo un po' il carattere.",
+    "Lo faccio?"
+  ],
+  "long": [
+    "Lo stringo e lancio tutti i test.",
+    "Ci vorrà qualche minuto.",
+    "Ti avviso quando ho finito, o se mi serve qualcosa."
+  ],
+  "tests": [
+    "Ho finito.",
+    "I test sono passati tutti, quarantadue.",
+    "Il titolo ora sta su due righe."
+  ],
+  "asks": [
+    "Mi serve il tuo permesso.",
+    "Vorrei installare un browser per le prove.",
+    "Consento una volta, oppure no?"
+  ],
   "allowed": ["Grazie, lo installo e vado avanti."],
-  "which": ["Ho una domanda.", "Quale immagine metto in alto?", "Quella dell'ufficio, oppure lo schermo dell'app?"],
+  "which": [
+    "Ho una domanda.",
+    "Quale immagine metto in alto?",
+    "Quella dell'ufficio, oppure lo schermo dell'app?"
+  ],
   "screen": ["Lo schermo dell'app.", "Lo metto adesso."],
-  "other": ["Un'altra sessione ha bisogno di te.", "Vuole lanciare un test, e aspetta il tuo permesso."],
-  "where": ["Ho rifatto il titolo e sto lanciando i test.", "Ne mancano una decina."],
-  "zero": ["La sessione aperta ora offre ventinove modelli.", "Quello nuovo ha risposto in tre secondi.", "Lo provo con un lavoro più lungo?"]
+  "other": [
+    "Un'altra sessione ha bisogno di te.",
+    "Vuole lanciare un test, e aspetta il tuo permesso."
+  ],
+  "where": [
+    "Ho rifatto il titolo e sto lanciando i test.",
+    "Ne mancano una decina."
+  ],
+  "zero": [
+    "La sessione aperta ora offre ventinove modelli.",
+    "Quello nuovo ha risposto in tre secondi.",
+    "Lo provo con un lavoro più lungo?"
+  ]
 }
