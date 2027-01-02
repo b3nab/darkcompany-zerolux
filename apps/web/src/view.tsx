@@ -58,23 +58,15 @@ function Hint({
  * with the panel open or closed. The bar on the left says where one can go, this one what
  * stands beside what one looks at.
  */
-export function ViewRail({
-  items,
-  narrow,
-}: {
-  items: Beside[];
-  /** No room for the names. */
-  narrow?: boolean;
-}) {
+export function ViewRail({ items }: { items: Beside[] }) {
   if (!items.length) return null;
   return (
     <nav
       aria-label="Beside"
       data-view-rail
-      className={cn(
-        "flex shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-l bg-sidebar py-2 no-scrollbar",
-        narrow ? "w-11" : "w-16",
-      )}
+      // With no room for the names, icons alone: by the width of both, `view`, which its own
+      // does not change.
+      className="flex w-16 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-l bg-sidebar py-2 no-scrollbar @max-[46.25rem]/view:w-11"
     >
       {items.map(
         ({ key, title, icon: Icon, count, tone, open, toggle, keys }) => (
@@ -88,21 +80,22 @@ export function ViewRail({
               className={cn(
                 "relative flex shrink-0 flex-col items-center justify-center gap-1 rounded-lg text-[10.5px] leading-none tracking-[-0.01em] text-muted-foreground transition-[background-color,color,scale] duration-150 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96",
                 "aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:before:absolute aria-pressed:before:inset-y-2 aria-pressed:before:-right-1 aria-pressed:before:w-[3px] aria-pressed:before:rounded-l-full aria-pressed:before:bg-foreground",
-                narrow ? "size-9" : "h-13 w-14",
+                "h-13 w-14 @max-[46.25rem]/view:size-9",
               )}
             >
               <Icon
                 aria-hidden
-                className={narrow ? "size-4.5" : "size-5"}
+                className="size-5 @max-[46.25rem]/view:size-4.5"
                 strokeWidth={1.6}
               />
-              {!narrow && <span className="max-w-full truncate">{title}</span>}
+              <span className="max-w-full truncate @max-[46.25rem]/view:hidden">
+                {title}
+              </span>
               {!!count && (
                 <span
                   aria-hidden
                   className={cn(
-                    "absolute rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold tabular-nums",
-                    narrow ? "top-0 right-0" : "top-1 right-2",
+                    "absolute top-1 right-2 rounded-full bg-sidebar px-0.5 text-[11.5px] font-semibold tabular-nums @max-[46.25rem]/view:top-0 @max-[46.25rem]/view:right-0",
                     tone === "agent" && "text-agent-foreground",
                     tone === "attention" && "text-attention",
                   )}

@@ -823,7 +823,10 @@ export function ChatView({
   if (bare) return body;
   if (inTab)
     return (
-      <div ref={measurePane} className="relative flex min-h-0 min-w-0 flex-1">
+      <div
+        ref={measurePane}
+        className="@container/view relative flex min-h-0 min-w-0 flex-1"
+      >
         <SidePanel
           id="chat-about"
           wide={wide && (paneWidth ?? 900) >= 700}
@@ -843,10 +846,7 @@ export function ChatView({
         >
           {body}
         </SidePanel>
-        <ViewRail
-          items={besides}
-          narrow={paneWidth !== undefined && paneWidth < 740}
-        />
+        <ViewRail items={besides} />
       </div>
     );
   return (

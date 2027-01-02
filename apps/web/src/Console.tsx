@@ -1176,7 +1176,7 @@ export function SessionView({
   return (
     <SessionFilesProvider files={files}>
       <SessionAgents.Provider value={agents}>
-        <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="@container/view flex min-h-0 min-w-0 flex-1">
           <div
             ref={measurePane}
             data-session-pane={session.id}
@@ -1670,12 +1670,7 @@ export function SessionView({
               </aside>
             )}
           </div>
-          {inTab && (
-            <ViewRail
-              items={besides}
-              narrow={paneWidth !== undefined && paneWidth < 680}
-            />
-          )}
+          {inTab && <ViewRail items={besides} />}
         </div>
         <AskOnTheSide
           session={session.id}
