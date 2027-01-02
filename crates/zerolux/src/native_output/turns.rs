@@ -1,8 +1,8 @@
-//! What was asked of a session, one after the other, from its record's beginning: a page of
-//! the record holds only its latest ones.
+//! What was asked of a session, one after the other, and the plan it has, from its record's
+//! beginning: a page of the record holds only its latest ones.
 use super::{EventQuery, events_of};
 use crate::{
-    native_events::Event,
+    native_events::{Event, Item},
     store::{Error, Result},
 };
 use serde::{Deserialize, Serialize};
@@ -28,13 +28,59 @@ pub struct Turn {
 
 const WORDS: usize = 200;
 
-/// The turns read of each record. A record only grows: its last turn is read again from its
+/// The tools a plan is written with: whole in one call, or a task at a time.
+const WHOLE: [&str; 2] = ["TodoWrite", "update_plan"];
+const TASKS: [&str; 2] = ["TaskCreate", "TaskUpdate"];
+
+/// What a record says from its beginning.
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    pub turns: Vec<Turn>,
+    /// The calls its plan stands by, and what answered them: none before the last written whole.
+    pub plan: Vec<Item>,
+    /// The branch of pi's it was read under.
+    branch: Option<u64>,
+}
+
+impl Said {
+    /// Only what was said before `at`.
+    fn before(&mut self, at: u64) {
+        self.turns.retain(|turn| turn.at < at);
+        self.plan.retain(|item| item.at < at);
+    }
+
+    fn plans(&mut self, item: &Item) {
+        match &item.event {
+            Event::ToolCall { name, .. }
+                if WHOLE.contains(&name.as_str()) || TASKS.contains(&name.as_str()) =>
+            {
+                self.plan.push(item.clone());
+            }
+            Event::ToolResult { id, error, .. } => {
+                let call = self.plan.iter().position(
+                    |one| matches!(&one.event, Event::ToolCall { id: call, .. } if call == id),
+                );
+                let Some(call) = call else { return };
+                // One its harness took is the plan: what came before it says nothing more.
+                if !error
+                    && matches!(&self.plan[call].event, Event::ToolCall { name, .. } if WHOLE.contains(&name.as_str()))
+                {
+                    self.plan.drain(..call);
+                }
+                self.plan.push(item.clone().light());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What was read of each record. A record only grows: its last turn is read again from its
 /// input, and what comes after it.
-type Read = Arc<tokio::sync::Mutex<(Vec<Turn>, Option<u64>)>>;
+type Read = Arc<tokio::sync::Mutex<Said>>;
 static READ: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Default::default);
 
-/// Every turn of the record at `path`, of pi's the ones of the branch it stands on.
-pub(crate) async fn turns(harness: &str, path: &Path) -> Result<Vec<Turn>> {
+/// Every turn of the record at `path`, of pi's the ones of the branch it stands on, and its plan.
+pub(crate) async fn turns(harness: &str, path: &Path) -> Result<Said> {
     let read = READ
         .lock()
         .expect("turns read")
@@ -42,37 +88,36 @@ pub(crate) async fn turns(harness: &str, path: &Path) -> Result<Vec<Turn>> {
         .or_default()
         .clone();
     let mut read = read.lock().await;
-    let (known, branch) = std::mem::take(&mut *read);
-    let found = match known.last().map(|last| last.at) {
+    let known = std::mem::take(&mut *read);
+    let branch = known.branch;
+    let found = match known.turns.last().map(|last| last.at) {
         Some(from) => match follow(harness, path, known, from).await {
             // Another branch, or a record written anew: nothing known of it holds.
-            Ok(Some((_, now))) if now != branch => None,
+            Ok(Some(said)) if said.branch != branch => None,
             Ok(found) => found,
             Err(Error::Invalid(_)) => None,
             Err(error) => return Err(error),
         },
         None => None,
     };
-    let found = match found {
+    *read = match found {
         Some(found) => found,
-        None => follow(harness, path, Vec::new(), 0)
+        None => follow(harness, path, Said::default(), 0)
             .await?
             .unwrap_or_default(),
     };
-    *read = found;
-    Ok(read.0.clone())
+    Ok(read.clone())
 }
 
-/// The turns `known`, with the last of them, at `from`, and all after it as the record has them
-/// now; and the branch they were read under. None when the last is no longer there.
-async fn follow(
-    harness: &str,
-    path: &Path,
-    mut known: Vec<Turn>,
-    from: u64,
-) -> Result<Option<(Vec<Turn>, Option<u64>)>> {
-    let last = known.pop();
-    let (mut after, mut branch) = (from, None);
+/// What is `known`, with its last turn, at `from`, and all after it as the record has them now;
+/// and the branch they were read under. None when the last is no longer there.
+async fn follow(harness: &str, path: &Path, mut known: Said, from: u64) -> Result<Option<Said>> {
+    let last = known.turns.pop();
+    if last.is_some() {
+        known.before(from);
+    }
+    known.branch = None;
+    let mut after = from;
     let mut begun = last.is_none();
     loop {
         let query = EventQuery {
@@ -80,12 +125,13 @@ async fn follow(
             ..Default::default()
         };
         let page = events_of("", harness, Some(path.to_owned()), query).await?;
-        branch = page.branched.or(branch);
+        known.branch = page.branched.or(known.branch);
         for item in page.events {
+            known.plans(&item);
             match &item.event {
                 // A corrected input takes the place of the one it corrects, and of all after it.
                 Event::InputEdited { before } => {
-                    known.retain(|turn| turn.at < *before);
+                    known.before(*before);
                     continue;
                 }
                 Event::Input { text, chat, .. } if !told(text, chat.as_deref()) => {
@@ -102,14 +148,14 @@ async fn follow(
                         }
                         begun = true;
                     }
-                    known.push(turn);
+                    known.turns.push(turn);
                     continue;
                 }
                 // As a Console draws them: a result is in its call's line, and a start in none.
                 Event::ToolResult { .. } | Event::TurnStarted => continue,
                 _ => {}
             }
-            let Some(turn) = known.last_mut().filter(|_| begun) else {
+            let Some(turn) = known.turns.last_mut().filter(|_| begun) else {
                 continue;
             };
             turn.to = item.time.or(turn.to.take());
@@ -118,7 +164,7 @@ async fn follow(
             }
         }
         if page.next <= after || page.next >= page.end {
-            return Ok(begun.then_some((known, branch)));
+            return Ok(begun.then_some(known));
         }
         after = page.next;
     }
@@ -172,7 +218,7 @@ mod tests {
             at
         }
         async fn turns(&self, harness: &str) -> Vec<Turn> {
-            turns(harness, &self.path()).await.unwrap()
+            turns(harness, &self.path()).await.unwrap().turns
         }
     }
 
@@ -288,6 +334,64 @@ mod tests {
             file.turns("claude-code").await,
             [turn(anew[0], "anew", 7, None, false)]
         );
+    }
+
+    #[tokio::test]
+    async fn the_plan_is_what_the_record_says_of_it_from_its_beginning_however_long_ago() {
+        let file = File::new();
+        let calls = |id: &str, parent: &str, minute, call: &str, name: &str, input: Value| {
+            pi(
+                id,
+                parent,
+                minute,
+                json!({"role":"assistant","stopReason":"toolUse",
+                    "content":[{"type":"toolCall","id":call,"name":name,"arguments":input}]}),
+            )
+        };
+        let gives = |id: &str, parent: &str, minute, call: &str, error: bool| {
+            pi(
+                id,
+                parent,
+                minute,
+                json!({"role":"toolResult","toolCallId":call,"toolName":"update_plan",
+                    "isError":error,"content":[{"type":"text","text":"ok"}]}),
+            )
+        };
+        let plan = |step: &str| json!({"plan":[{"step":step,"status":"pending"}]});
+        let long = "x".repeat(super::super::PAGE_BYTES as usize);
+        let at = file.add(&[
+            json!({"type":"session","version":3,"id":"s"}),
+            pi("u1", "", 1, asks("first")),
+            calls("c1", "u1", 2, "p1", "update_plan", plan("older")),
+            gives("r1", "c1", 2, "p1", false),
+            calls("c2", "r1", 3, "p2", "update_plan", plan("aspen")),
+            gives("r2", "c2", 3, "p2", false),
+            calls("c3", "r2", 4, "b", "bash", json!({"command":"ls"})),
+            gives("r3", "c3", 4, "b", false),
+            pi("a1", "r3", 5, says(&long, "stop")),
+            pi("u2", "a1", 6, asks("second")),
+            pi("a2", "u2", 7, says(&long, "stop")),
+        ]);
+        let kept = async || -> Vec<u64> {
+            let said = turns("pi", &file.path()).await.unwrap();
+            said.plan.iter().map(|item| item.at).collect()
+        };
+        assert_eq!(kept().await, [at[4], at[5]]);
+        assert_eq!(kept().await, [at[4], at[5]]);
+        // One refused leaves the plan there was; the next one taken is the plan.
+        let refused = file.add(&[
+            calls("c4", "a2", 8, "p3", "update_plan", plan("refused")),
+            gives("r4", "c4", 8, "p3", true),
+        ]);
+        assert_eq!(kept().await, [at[4], at[5], refused[0], refused[1]]);
+        let taken = file.add(&[
+            calls("c5", "r4", 9, "p4", "update_plan", plan("birch")),
+            gives("r5", "c5", 9, "p4", false),
+        ]);
+        assert_eq!(kept().await, taken);
+        // On another branch it is the one that branch has.
+        file.add(&[pi("u3", "r3", 10, asks("instead"))]);
+        assert_eq!(kept().await, [at[4], at[5]]);
     }
 
     #[tokio::test]

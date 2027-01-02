@@ -5,7 +5,9 @@ const focusIn = new WeakMap<Node, HTMLElement>();
 // Where what scrolls in a node stood when last seen, until it is seen again.
 const scrolled = new WeakMap<Node, [Element, number, number][]>();
 
-const seen = (node: Element) => node.getClientRects().length > 0;
+// One that only holds what is in it has no box of its own.
+const seen = (node: Element) =>
+  [node, ...node.children].some((one) => one.getClientRects().length > 0);
 
 /**
  * Puts here a node that React draws into from elsewhere, a portal's container: what is drawn in

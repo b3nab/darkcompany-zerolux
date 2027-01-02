@@ -44,7 +44,6 @@ import {
   chapterLabel,
   commandsFor,
   readThread,
-  latestPlan,
   placeApprovals,
   sessionBlocks,
   typedText,
@@ -330,7 +329,7 @@ export function SessionView({
   const blocks = useMemo(() => sessionBlocks(events), [events]);
   // What it is for its person, by its light; how its process runs stays inside.
   const state = session && sessionState(session, chat.approvals);
-  const turns = useSessionTurns(
+  const { turns, plan } = useSessionTurns(
     id,
     { events, more, anew },
     blocks,
@@ -481,7 +480,6 @@ export function SessionView({
     // `backTo` reads the work before; the rows say when the place is in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sought, events, rows, more]);
-  const plan = latestPlan(blocks);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // A row is drawn again only when its item or this changes: what else the rows read.

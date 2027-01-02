@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./client";
-import { deliveredMessages } from "./session-events";
+import { deliveredMessages, sessionBlocks } from "./session-events";
 import type { SessionBlock, SessionEvent } from "./session-events";
+import { latestPlan } from "./tool-view";
+import type { PlanStep } from "./tool-view";
 
 /** One thing asked of a session, and how long it was worked on. */
 export interface Turn {
@@ -72,7 +74,25 @@ export function sessionTurns(
 }
 
 /**
- * Everything asked of a session, from its beginning, whatever part of its record is read
+ * The plan a session has now: `recorded`, the calls it stands by that come before what is read
+ * of its record, then what is read.
+ */
+export function sessionPlan(
+  recorded: SessionEvent[],
+  events: SessionEvent[],
+  blocks: SessionBlock[],
+): PlanStep[] | undefined {
+  const from = events[0]?.at ?? Infinity;
+  return latestPlan([
+    ...sessionBlocks(recorded).filter(
+      (block) => Number(block.key.split(".")[0]) < from,
+    ),
+    ...blocks,
+  ]);
+}
+
+/**
+ * Everything asked of a session and its plan, from its beginning, whatever part of its record is read
  * (`useSessionEvents`): the kernel reads the rest. A kernel that cannot leaves what is read.
  */
 export function useSessionTurns(
@@ -90,10 +110,11 @@ export function useSessionTurns(
   },
   blocks: SessionBlock[],
   working: boolean,
-): Turn[] {
+): { turns: Turn[]; plan: PlanStep[] | undefined } {
   const [recorded, setRecorded] = useState<{
     of: string;
     turns: RecordedTurn[];
+    plan: SessionEvent[];
   }>();
   const of = `${sessionId}:${anew}`;
   useEffect(() => {
@@ -101,11 +122,11 @@ export function useSessionTurns(
     let retry: ReturnType<typeof setTimeout>;
     let closed = false;
     const read = () =>
-      api<{ turns: RecordedTurn[] }>(
+      api<{ turns: RecordedTurn[]; plan?: SessionEvent[] }>(
         `/sessions/${encodeURIComponent(sessionId)}/turns`,
       ).then(
-        ({ turns }) => {
-          if (!closed) setRecorded({ of, turns });
+        ({ turns, plan = [] }) => {
+          if (!closed) setRecorded({ of, turns, plan });
         },
         (error: unknown) => {
           // One it did not answer is asked again; one it does not know is not.
@@ -119,9 +140,12 @@ export function useSessionTurns(
       clearTimeout(retry);
     };
   }, [sessionId, of, more]);
-  const known = recorded?.of === of ? recorded.turns : undefined;
+  const known = recorded?.of === of ? recorded : undefined;
   return useMemo(
-    () => sessionTurns(known ?? [], events, blocks, working),
+    () => ({
+      turns: sessionTurns(known?.turns ?? [], events, blocks, working),
+      plan: sessionPlan(known?.plan ?? [], events, blocks),
+    }),
     // The blocks are the events'.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [known, blocks, working],

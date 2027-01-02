@@ -534,7 +534,7 @@ test("leaving a call leaves its room, and its tab, whatever other tabs are open"
   const skip = MotionGlobalConfig.skipAnimations;
   MotionGlobalConfig.skipAnimations = true;
   const { TabPanes, useBrowse } = await import("./strip");
-  const { add, pathOf, startWith } = await import("./browse");
+  const { across, add, pathOf, startWith } = await import("./browse");
   kernel({ live: [meeting()] });
   let tabs!: ReturnType<typeof useBrowse>;
   function App() {
@@ -596,6 +596,14 @@ test("leaving a call leaves its room, and its tab, whatever other tabs are open"
       await settle();
       const room = rooms.at(-1)!;
       expect(room.left).toBe(false);
+      // Taken to the other side, and back, one is in the same call.
+      const many = rooms.length;
+      for (const side of [0, 1]) {
+        await act(async () => tabs.go((b) => across(b, side, b.front[side]!)));
+        await settle();
+        expect(rooms.length).toBe(many);
+        expect(room.left).toBe(false);
+      }
       await act(async () =>
         document
           .querySelector<HTMLElement>('[role="tabpanel"] [data-leave]')!

@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
+import { useInUse } from "./strip";
 
 /**
  * A composer that takes the keyboard. Opening it puts you in its box where a keyboard is at
@@ -13,12 +14,15 @@ export function useTypeInto(
   opened: string,
   enabled = true,
 ) {
+  const inUse = useRef(true);
+  inUse.current = useInUse();
   useEffect(() => {
     if (!enabled || !matchMedia("(pointer: fine)").matches) return;
     if (document.activeElement === document.body)
       box.current?.focus({ preventScroll: true });
     const keys = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      // Of two composers in sight, the one on the side in use.
+      if (!inUse.current || event.defaultPrevented || event.isComposing) return;
       const paste =
         (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v";
       const typed =

@@ -127,6 +127,7 @@ import {
   useLinksInTabs,
   tabCommand,
 } from "./strip";
+import { Guard } from "./guard";
 import { Foot, MakeMenu, Side, usePlaces } from "./Side";
 import { ExtensionPage, PageBody, PageGo } from "./extension-view";
 import { ExtensionPlace, PageHost } from "./page-host";
@@ -1078,7 +1079,7 @@ function Window({
         data-voice-slot
         className="shrink-0 has-[[data-voice-strip]]:border-b"
       />
-      {list}
+      <Guard of={pathname}>{list}</Guard>
     </Side>
   );
   // Out of reach is said once, for the whole window: what is written meanwhile is kept.
@@ -1142,7 +1143,7 @@ function Window({
                         <NarrowPage
                           own={/^\/(console|chats|agents)\/./.test(pathname)}
                         >
-                          {pages()}
+                          <Guard of={pathname}>{pages()}</Guard>
                         </NarrowPage>
                       )
                     ) : (
@@ -1217,7 +1218,9 @@ function Window({
                               <TabPanes
                                 tabs={tabs}
                                 label={label}
-                                page={(path) => pages(path)}
+                                page={(path) => (
+                                  <Guard of={path}>{pages(path)}</Guard>
+                                )}
                                 lead={
                                   collapsed && (
                                     <span

@@ -65,6 +65,7 @@ import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
 import { useInTab, useOver } from "./strip";
+import { Guard } from "./guard";
 import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -443,7 +444,7 @@ function Room({
           {meeting?.title ?? "Chat"}
         </h2>
       </header>
-      {chatId && conversation(chatId)}
+      {chatId && <Guard of={chatId}>{conversation(chatId)}</Guard>}
     </aside>
   );
   if (!wide && talk)
@@ -507,26 +508,31 @@ function Room({
             </p>
           )}
           {room.live && (
-            <Stage
-              seats={room.seats}
-              invited={invited}
-              actor={actor}
-              doing={(id) => doing(seen.current?.chat_id, id)}
-              // Nobody else here: the place beside is theirs to fill.
-              beside={
-                room.seats.length + invited.length === 1 ? (
-                  <div className="@container absolute inset-x-2 inset-y-4 flex overflow-y-auto px-3">
-                    <div className="m-auto w-full max-w-60 @md:max-w-100">
-                      <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
-                        <UserPlusIcon className="size-4.5" strokeWidth={1.7} />
-                        Invite
-                      </h2>
-                      <Invitable {...inviting} />
+            <Guard small>
+              <Stage
+                seats={room.seats}
+                invited={invited}
+                actor={actor}
+                doing={(id) => doing(seen.current?.chat_id, id)}
+                // Nobody else here: the place beside is theirs to fill.
+                beside={
+                  room.seats.length + invited.length === 1 ? (
+                    <div className="@container absolute inset-x-2 inset-y-4 flex overflow-y-auto px-3">
+                      <div className="m-auto w-full max-w-60 @md:max-w-100">
+                        <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
+                          <UserPlusIcon
+                            className="size-4.5"
+                            strokeWidth={1.7}
+                          />
+                          Invite
+                        </h2>
+                        <Invitable {...inviting} />
+                      </div>
                     </div>
-                  </div>
-                ) : undefined
-              }
-            />
+                  ) : undefined
+                }
+              />
+            </Guard>
           )}
           {room.live && captions && (
             <Subtitles lines={room.subtitles} actor={actor} />
@@ -534,9 +540,10 @@ function Room({
         </div>
         {/* One row, as phone calls have it, each control in sight; smaller where it is narrow. */}
         <div className="@container mt-3">
-          <div className="relative flex items-center justify-center gap-2.5 @max-lg:gap-1.5">
+          <div className="flex items-center justify-center gap-2.5 @max-xl:gap-1.5 @max-[30rem]:flex-wrap">
+            {/* It has its own room beside the controls, and where that is not enough above them. */}
             {inTab && (
-              <p className="absolute left-1 flex max-w-[calc(50%-15rem)] items-baseline gap-2 text-[13.5px] @max-lg:hidden">
+              <p className="flex min-w-fit flex-1 basis-0 items-baseline gap-2 pl-1 text-[13.5px] @4xl:min-w-0 @max-[30rem]:basis-full @max-[30rem]:justify-center @max-[30rem]:pb-1 @max-[30rem]:pl-0">
                 <span className="truncate font-medium @max-4xl:hidden">
                   {meeting?.title}
                 </span>
@@ -584,6 +591,7 @@ function Room({
             {inTab && <Invite {...inviting} round />}
             {talkToggle}
             <Leave leave={leave} end={endable ? end : undefined} />
+            {inTab && <span className="flex-1 basis-0 @max-[30rem]:hidden" />}
           </div>
         </div>
         <Sound room={room} />
@@ -626,7 +634,7 @@ function Control({
             aria-label={label}
             aria-pressed={active}
             className={cn(
-              "grid size-12 shrink-0 place-items-center rounded-full @max-lg:size-11 @max-sm:size-9.5 transition-[background-color,filter,scale] duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50",
+              "grid size-12 shrink-0 place-items-center rounded-full @max-xl:size-11 @max-sm:size-9.5 transition-[background-color,filter,scale] duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50",
               danger
                 ? "bg-destructive text-destructive-foreground hover:brightness-110"
                 : active
@@ -733,7 +741,7 @@ function useCallKeys(
 /** Leaves at once; who may also end the meeting for everyone does it from the arrow beside. */
 function Leave({ leave, end }: { leave: () => void; end?: () => void }) {
   const part =
-    "grid h-12 place-items-center bg-destructive text-destructive-foreground transition-[filter] duration-150 outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-destructive/40 @max-lg:h-11 @max-sm:h-9.5";
+    "grid h-12 place-items-center bg-destructive text-destructive-foreground transition-[filter] duration-150 outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-destructive/40 @max-xl:h-11 @max-sm:h-9.5";
   if (!end)
     return (
       <Control
@@ -754,7 +762,7 @@ function Leave({ leave, end }: { leave: () => void; end?: () => void }) {
               aria-label="Leave"
               data-leave
               onClick={leave}
-              className={cn(part, "w-13 rounded-l-full pl-1 @max-lg:w-11")}
+              className={cn(part, "w-13 rounded-l-full pl-1 @max-xl:w-11")}
             />
           }
         >
@@ -819,7 +827,7 @@ function Invite({
           round ? (
             <button
               type="button"
-              className="grid size-12 shrink-0 place-items-center rounded-full bg-foreground/7 transition-[background-color,scale] duration-150 outline-none hover:bg-foreground/12 focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-foreground/18 @max-lg:size-11 @max-sm:size-9.5"
+              className="grid size-12 shrink-0 place-items-center rounded-full bg-foreground/7 transition-[background-color,scale] duration-150 outline-none hover:bg-foreground/12 focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-96 disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-foreground/18 @max-xl:size-11 @max-sm:size-9.5"
             />
           ) : (
             <Button size="sm" variant="outline" />

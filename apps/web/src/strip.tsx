@@ -7,11 +7,13 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { ArrowLeftIcon, ArrowRightIcon, PlusIcon, XIcon } from "lucide-react";
 import { Reorder } from "motion/react";
@@ -40,7 +42,8 @@ import {
   turn,
   visit,
 } from "./browse";
-import type { Browse } from "./browse";
+import type { Browse, Tab } from "./browse";
+import { Attach } from "./attach";
 import { appKeys, keyLabel, tabNumbers } from "./app-menu";
 import { desktopConnection, windowDragProps } from "./desktop";
 import { WithMenu } from "./native-menus";
@@ -144,6 +147,9 @@ type Tabs = ReturnType<typeof useBrowse>;
 /** Whether a page is in a tab, which names it: its head need not. */
 const InTab = createContext(false);
 export const useInTab = () => useContext(InTab);
+/** Whether its tab is the one in use: in front, on the side last touched. */
+const InUse = createContext(true);
+export const useInUse = () => useContext(InUse);
 /** In a tab, puts another page in the place of its own, which is over; none outside one. */
 const Over = createContext<((path: string) => void) | undefined>(undefined);
 export const useOver = () => useContext(Over);
@@ -552,75 +558,120 @@ export function TabPanes({
     ...browse.front,
     ...recent.current.filter((one) => !browse.front.includes(one)),
   ].slice(0, ALIVE);
+  const alive = (tab: Tab) => recent.current.includes(tab.id) || inRoom(tab);
+  // Each page's own place, the same on either side.
+  const nodes = useRef(new Map<string, HTMLElement>());
+  const nodeOf = (id: string) => {
+    let node = nodes.current.get(id);
+    if (!node) {
+      node = document.createElement("div");
+      node.className = "contents";
+      nodes.current.set(id, node);
+    }
+    return node;
+  };
+  useEffect(() => {
+    const open = new Set(browse.groups.flat().map((tab) => tab.id));
+    for (const id of nodes.current.keys())
+      if (!open.has(id)) nodes.current.delete(id);
+  }, [browse]);
+  const touched = (group: number) =>
+    browse.focus !== group && go((b) => show(b, group, b.front[group]!));
+  // As plain markup there is no document to hold a page: it is drawn where it goes.
+  const held = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+  const drawn = (tab: Tab, group: number) => {
+    const front = tab.id === browse.front[group];
+    return (
+      // One in a room goes on behind the others, as a call does.
+      <Activity mode={front || inRoom(tab) ? "visible" : "hidden"}>
+        <InTab.Provider value>
+          <InUse.Provider value={front && group === browse.focus}>
+            <TabOver tab={tab.id} go={go}>
+              <div
+                role="tabpanel"
+                id={`page-${tab.id}`}
+                aria-labelledby={`tab-${tab.id}`}
+                onFocusCapture={(event) => {
+                  if (!event.currentTarget.contains(event.target)) return;
+                  focused.current.set(tab.id, event.target);
+                  if (front) touched(group);
+                }}
+                onPointerDownCapture={(event) =>
+                  event.button === 0 &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  front &&
+                  touched(group)
+                }
+                inert={!front}
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  !front && "hidden",
+                )}
+              >
+                {page(pathOf(tab), group)}
+              </div>
+            </TabOver>
+          </InUse.Provider>
+        </InTab.Provider>
+      </Activity>
+    );
+  };
   return (
-    <ResizablePanelGroup id="tabs" className="min-h-0 flex-1">
-      {browse.groups.map((list, group) => (
-        <Fragment key={group}>
-          {group > 0 && <ResizableHandle aria-label="Pane widths" />}
-          <ResizablePanel
-            id={`tabs-${group}`}
-            minSize={340}
-            className="relative flex min-h-0 min-w-0 flex-col"
-            onFocusCapture={(event) => {
-              if (
-                browse.focus !== group &&
-                event.currentTarget.contains(event.target)
-              )
-                go((b) => show(b, group, b.front[group]!));
-            }}
-            onPointerDownCapture={(event) =>
-              event.button === 0 &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              browse.focus !== group &&
-              go((b) => show(b, group, b.front[group]!))
-            }
-          >
-            <div className="flex shrink-0 items-center bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
-              {group === 0 && lead}
-              <Strip tabs={tabs} group={group} label={label} aim={aim} />
-              {group === browse.groups.length - 1 && <WindowControls />}
-            </div>
-            {list
-              .filter((tab) => recent.current.includes(tab.id) || inRoom(tab))
-              .map((tab) => {
-                const front = tab.id === browse.front[group];
-                return (
-                  // One in a room goes on behind the others, as a call does.
-                  <Activity
-                    key={tab.id}
-                    mode={front || inRoom(tab) ? "visible" : "hidden"}
-                  >
-                    <InTab.Provider value>
-                      <TabOver tab={tab.id} go={go}>
-                        <div
-                          role="tabpanel"
-                          id={`page-${tab.id}`}
-                          aria-labelledby={`tab-${tab.id}`}
-                          onFocusCapture={(event) => {
-                            if (event.currentTarget.contains(event.target))
-                              focused.current.set(tab.id, event.target);
-                          }}
-                          inert={!front}
-                          className={cn(
-                            "flex min-h-0 flex-1 flex-col",
-                            !front && "hidden",
-                          )}
-                        >
-                          {page(pathOf(tab), group)}
-                        </div>
-                      </TabOver>
-                    </InTab.Provider>
-                  </Activity>
-                );
-              })}
-            {aimed && browse.groups.length === 1 && (
-              <span className="absolute top-12 right-2 bottom-2 z-40 w-1/2 rounded-lg border-2 border-dashed border-foreground/30 bg-foreground/5" />
-            )}
-          </ResizablePanel>
-        </Fragment>
-      ))}
-    </ResizablePanelGroup>
+    <>
+      <ResizablePanelGroup id="tabs" className="min-h-0 flex-1">
+        {browse.groups.map((list, group) => (
+          <Fragment key={group}>
+            {group > 0 && <ResizableHandle aria-label="Pane widths" />}
+            <ResizablePanel
+              id={`tabs-${group}`}
+              minSize={340}
+              className="relative flex min-h-0 min-w-0 flex-col"
+              onFocusCapture={(event) => {
+                if (event.currentTarget.contains(event.target)) touched(group);
+              }}
+              onPointerDownCapture={(event) =>
+                event.button === 0 &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                touched(group)
+              }
+            >
+              <div className="flex shrink-0 items-center bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
+                {group === 0 && lead}
+                <Strip tabs={tabs} group={group} label={label} aim={aim} />
+                {group === browse.groups.length - 1 && <WindowControls />}
+              </div>
+              {list
+                .filter(alive)
+                .map((tab) =>
+                  held ? (
+                    <Attach key={tab.id} node={nodeOf(tab.id)} />
+                  ) : (
+                    <Fragment key={tab.id}>{drawn(tab, group)}</Fragment>
+                  ),
+                )}
+              {aimed && browse.groups.length === 1 && (
+                <span className="absolute top-12 right-2 bottom-2 z-40 w-1/2 rounded-lg border-2 border-dashed border-foreground/30 bg-foreground/5" />
+              )}
+            </ResizablePanel>
+          </Fragment>
+        ))}
+      </ResizablePanelGroup>
+      {/* Drawn here, and put in its side: taken to the other it goes on as it was, a call too. */}
+      {held &&
+        browse.groups.flatMap((list, group) =>
+          list
+            .filter(alive)
+            .map((tab) =>
+              createPortal(drawn(tab, group), nodeOf(tab.id), tab.id),
+            ),
+        )}
+    </>
   );
 }
 export { beside };
