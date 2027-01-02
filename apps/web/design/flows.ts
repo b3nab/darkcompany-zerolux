@@ -1208,7 +1208,7 @@ await flow(
       30,
     );
     await page.js(
-      `[...document.querySelectorAll("[data-view-head] a")].find((e) => e.innerText.trim() === "Meet").click()`,
+      `[...document.querySelectorAll("[data-view-head] a")].find((e) => e.innerText.trim() === "Call").click()`,
     );
     await page.wait(`location.pathname.endsWith("/meetings")`, "no call", 30);
     // No button of a view is among the tabs.
