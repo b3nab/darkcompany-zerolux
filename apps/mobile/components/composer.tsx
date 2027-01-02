@@ -116,6 +116,7 @@ export function Composer({
   talk,
   loud,
   compact = false,
+  keep = false,
   action,
   onAction,
   onHold,
@@ -151,6 +152,8 @@ export function Composer({
   loud?: ReactNode;
   /** One line until one writes in it. */
   compact?: boolean;
+  /** Something opened from it is on the screen: it stays as it is, and then one writes again. */
+  keep?: boolean;
   action: ComposerAction;
   onAction: (action: ComposerAction) => void;
   /** Holding the filled button, where it offers more. */
@@ -180,9 +183,37 @@ export function Composer({
   const [height, setHeight] = useState(LOWEST);
   const [binned, setBinned] = useState(false);
   const [within, setWithin] = useState(false);
+  // What one touches of its own takes the focus before it acts: closed then, it would go from
+  // under the finger.
+  const touched = useRef(0);
+  const focused = useRef(false);
+  const kept = useRef(keep);
+  if (keep) kept.current = true;
+  const left = () =>
+    setTimeout(
+      () => {
+        if (!focused.current && !kept.current) setWithin(false);
+      },
+      Date.now() - touched.current < 400 ? 500 : 0,
+    );
+  const was = useRef(keep);
+  const back = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (was.current && !keep) {
+      // Once the sheet is gone: as it goes it takes the focus with it.
+      kept.current = true;
+      back.current = setTimeout(() => {
+        kept.current = false;
+        if (typeof inputRef === "object") inputRef?.current?.focus();
+      }, 420);
+    }
+    was.current = keep;
+  }, [keep, inputRef]);
+  useEffect(() => () => clearTimeout(back.current), []);
   const wide =
     !compact ||
     within ||
+    keep ||
     !!input.value ||
     chips.length > 0 ||
     recording ||
@@ -305,6 +336,12 @@ export function Composer({
         <View className="flex-row items-end gap-2">
           {talk?.beside}
           <View
+            onTouchStart={() => {
+              touched.current = Date.now();
+            }}
+            onPointerDown={() => {
+              touched.current = Date.now();
+            }}
             className="min-w-0 flex-1 rounded-[24px] border border-input bg-card"
             style={{
               shadowColor: "#000",
@@ -411,9 +448,13 @@ export function Composer({
                     ref={inputRef}
                     {...input}
                     placeholder={wide ? input.placeholder : undefined}
-                    onFocus={() => setWithin(true)}
+                    onFocus={() => {
+                      focused.current = true;
+                      setWithin(true);
+                    }}
                     onBlur={() => {
-                      setWithin(false);
+                      focused.current = false;
+                      left();
                     }}
                     accessibilityLabel={input.placeholder || "Message"}
                     accessibilityState={{ disabled: input.editable === false }}

@@ -293,7 +293,7 @@ export function TalkStage({
   const size = Math.round(
     aside
       ? Math.min(132, Math.max(84, tall * 0.2))
-      : Math.min(248, Math.max(120, tall * 0.38)),
+      : Math.min(248, Math.max(88, tall - 236)),
   );
   return (
     <Animated.View

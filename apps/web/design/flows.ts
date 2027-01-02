@@ -1207,6 +1207,11 @@ for (const look of ["presence", "stage", "page", "companion"]) {
         `document.querySelector('a[href$="/console/invoices"]').click()`,
       );
       await page.wait(`!!${line}`, "it is not on the window's line", 40);
+      await page.wait(
+        `!!document.querySelector("[data-talk-start]")`,
+        "one cannot talk there",
+        40,
+      );
       await page.js(`document.querySelector("[data-talk-start]").click()`);
       await talks(`!!t && !${line}`, "it does not move here");
     },

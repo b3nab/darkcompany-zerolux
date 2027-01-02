@@ -526,6 +526,7 @@ export function SessionView({
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
   const look = useTalkLook();
   const talking = useTalk();
+  const staged = look === "stage" && talking?.session === session.id;
   const other = chat.sessions.find((one) => one.id === talking?.waits);
   const waits = other && {
     title: other.title || "Session",
@@ -1412,6 +1413,8 @@ export function SessionView({
                   asks={state === "asks"}
                 />
                 <div
+                  // Under a scene it is neither seen nor reached.
+                  inert={staged}
                   ref={reading.scroller}
                   className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 [overflow-anchor:none] md:px-6"
                   style={{ "--room": `${foot}px` } as CSSProperties}
@@ -1604,7 +1607,7 @@ export function SessionView({
                   />
                   <div aria-hidden className="h-(--room)" />
                 </div>
-                {look === "stage" && talking?.session === session.id && (
+                {staged && talking && (
                   <TalkStage
                     working={working}
                     doing={currentStep(blocks)}

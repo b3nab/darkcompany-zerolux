@@ -294,6 +294,17 @@ await flow("session: answer a question with one press", async () => {
 });
 await flow("session: model, effort and what it asks first", async () => {
   await open("/session/landing");
+  // Its settings are there once one writes in it.
+  await has(
+    `[...document.querySelectorAll("textarea")].some(e=>e.getBoundingClientRect().width)`,
+    "no box",
+  );
+  const box = (await page.js(
+    `(()=>{const r=[...document.querySelectorAll("textarea")].findLast(e=>e.getBoundingClientRect().width).getBoundingClientRect();return {x:r.x+70,y:r.y+26}})()`,
+  )) as { x: number; y: number };
+  await mouse("mouseMoved", box.x, box.y, "none");
+  await mouse("mousePressed", box.x, box.y);
+  await mouse("mouseReleased", box.x, box.y);
   await tap("Model");
   await tap("Sonnet 5.6");
   await tap("xhigh");
@@ -491,6 +502,45 @@ await flow("signed out: sign in", async () => {
   await tap("ZeroLux HQ");
   await has(`!!document.querySelector('[role=tab]')`, "not in", 80);
 });
+/** What a talk shows of itself, whichever way it looks. */
+const light = `[...document.querySelectorAll("[data-talk-light]")].find(e=>e.getBoundingClientRect().width)`;
+for (const look of ["presence", "stage", "page", "companion"])
+  await flow(
+    `talk, ${look}: one is heard, mutes, goes elsewhere and back, and ends`,
+    async () => {
+      await open("/session/landing");
+      await page.js(
+        `localStorage.setItem("zerolux-talk-look",${J(look)});dispatchEvent(new Event("talk-look"))`,
+      );
+      await tap("Talk");
+      await has(`!!${light}`, "no light");
+      await has(
+        `document.body.innerText.includes("Sì, prova la prima schermata")`,
+        "one is not heard",
+        120,
+      );
+      await tap("Mute");
+      await tap("Unmute");
+      await tap("Only write answers");
+      await tap("Read answers aloud");
+      await page.js(`designTalk("permission")`);
+      await has(
+        `document.body.innerText.includes("bunx playwright install webkit")`,
+        "what it asks is not seen",
+        80,
+      );
+      await tap("Back");
+      await has(`!!${light}`, "it does not go on elsewhere");
+      await tap(
+        look === "companion"
+          ? "Go to Landing page, second version"
+          : "Back to Landing page, second version",
+      );
+      await has(`location.pathname.endsWith("/session/landing")`, "not back");
+      await tap("End the talk");
+      await has(`!${light}`, "it does not end");
+    },
+  );
 console.log(
   failed
     ? `${failed} non riusciti, ${done} riusciti`

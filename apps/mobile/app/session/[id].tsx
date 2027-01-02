@@ -514,6 +514,7 @@ export function SessionView({
   };
   const talk = useTalk();
   const look = useTalkLook();
+  const staged = look === "stage" && talk?.session === id;
   if (!session)
     return (
       <Screen back title="Session">
@@ -624,104 +625,111 @@ export function SessionView({
           <ToolRecord value={record}>
             <Opened value={folds}>
               <View className="flex-1">
-                <ChatList
-                  ref={list}
-                  data={rows}
-                  extraData={drawn}
-                  keyExtractor={(row) => (row as Row).key}
-                  renderItem={({ item }) =>
-                    (item as Row).kind === "chapter" ? (
-                      <ChapterLine
-                        chapter={(item as ChapterRow).chapter}
-                        show={thread!.show}
-                      />
-                    ) : (item as Row).kind === "live" ? (
-                      <LiveItemView item={(item as LiveRow).item} />
-                    ) : (item as Row).kind === "sent" ? (
-                      <SentInputView input={(item as SentRow).input} />
-                    ) : (
-                      <View
-                        className={cn(
-                          "rounded-xl",
-                          marked === (item as Row).key && "bg-primary/10",
-                        )}
-                      >
-                        <SessionRunView
-                          run={item as SessionRow<Item>}
-                          place={target}
-                          live={(item as Partial<PrintingRun>).live}
-                          fresh={fresh}
-                          chatTitle={chatTitle}
-                          inputMenu={access.read ? messageMenu : undefined}
-                          harness={access.write ? harness : undefined}
-                          voice={voice}
-                          renderApproval={(approval: Approval) =>
-                            // Its requests are its person's to decide; others see them wait.
-                            approval.status === "pending" && access.mine ? (
-                              decide(approval)
-                            ) : (
-                              <ApprovalReceipt
-                                approval={approval}
-                                waitingFor={access.mine ? undefined : person}
-                              />
-                            )
-                          }
+                {/* Under a scene it is neither seen nor reached. */}
+                <View
+                  className="flex-1"
+                  aria-hidden={staged}
+                  pointerEvents={staged ? "none" : "auto"}
+                >
+                  <ChatList
+                    ref={list}
+                    data={rows}
+                    extraData={drawn}
+                    keyExtractor={(row) => (row as Row).key}
+                    renderItem={({ item }) =>
+                      (item as Row).kind === "chapter" ? (
+                        <ChapterLine
+                          chapter={(item as ChapterRow).chapter}
+                          show={thread!.show}
                         />
-                      </View>
-                    )
-                  }
-                  contentContainerStyle={{
-                    gap: 14,
-                    paddingLeft: 16,
-                    paddingRight: 16,
-                    paddingTop: 12,
-                    paddingBottom: 16,
-                  }}
-                  alignItemsAtEnd
-                  initialScrollAtEnd
-                  maintainScrollAtEnd
-                  maintainVisibleContentPosition={{ data: true, size: true }}
-                  // The latest work comes first; earlier work is read two screens before the top, so
-                  // scrolling up rarely waits for it.
-                  onStartReached={more ? earlier : undefined}
-                  onStartReachedThreshold={2}
-                  keyboardDismissMode={dismissKeyboard}
-                  keyboardOffset={insets.bottom}
-                  onScroll={follow}
-                  ListFooterComponent={
-                    <>
-                      <TalkTurn session={id} />
-                      {readingHistory ||
-                      (isWorking(session) && state !== "asks") ||
-                      sent.some(
-                        (i) => i.status === "sending" || i.status === "sent",
-                      ) ? (
-                        <View className="self-start">
-                          <StateMark state="running" size={16} />
+                      ) : (item as Row).kind === "live" ? (
+                        <LiveItemView item={(item as LiveRow).item} />
+                      ) : (item as Row).kind === "sent" ? (
+                        <SentInputView input={(item as SentRow).input} />
+                      ) : (
+                        <View
+                          className={cn(
+                            "rounded-xl",
+                            marked === (item as Row).key && "bg-primary/10",
+                          )}
+                        >
+                          <SessionRunView
+                            run={item as SessionRow<Item>}
+                            place={target}
+                            live={(item as Partial<PrintingRun>).live}
+                            fresh={fresh}
+                            chatTitle={chatTitle}
+                            inputMenu={access.read ? messageMenu : undefined}
+                            harness={access.write ? harness : undefined}
+                            voice={voice}
+                            renderApproval={(approval: Approval) =>
+                              // Its requests are its person's to decide; others see them wait.
+                              approval.status === "pending" && access.mine ? (
+                                decide(approval)
+                              ) : (
+                                <ApprovalReceipt
+                                  approval={approval}
+                                  waitingFor={access.mine ? undefined : person}
+                                />
+                              )
+                            }
+                          />
                         </View>
-                      ) : null}
-                    </>
-                  }
-                  ListEmptyComponent={
-                    readingHistory ? null : (
-                      <Text
-                        className={
-                          readError
-                            ? "text-[15px] text-destructive"
-                            : "text-[15px] text-faint"
-                        }
-                      >
-                        {readError || "Nothing recorded yet."}
-                      </Text>
-                    )
-                  }
-                />
-                <ToLatest
-                  list={list}
-                  shown={away}
-                  label="Back to the latest work"
-                />
-                {talk?.session === id && look === "stage" ? (
+                      )
+                    }
+                    contentContainerStyle={{
+                      gap: 14,
+                      paddingLeft: 16,
+                      paddingRight: 16,
+                      paddingTop: 12,
+                      paddingBottom: 16,
+                    }}
+                    alignItemsAtEnd
+                    initialScrollAtEnd
+                    maintainScrollAtEnd
+                    maintainVisibleContentPosition={{ data: true, size: true }}
+                    // The latest work comes first; earlier work is read two screens before the top, so
+                    // scrolling up rarely waits for it.
+                    onStartReached={more ? earlier : undefined}
+                    onStartReachedThreshold={2}
+                    keyboardDismissMode={dismissKeyboard}
+                    keyboardOffset={insets.bottom}
+                    onScroll={follow}
+                    ListFooterComponent={
+                      <>
+                        <TalkTurn session={id} />
+                        {readingHistory ||
+                        (isWorking(session) && state !== "asks") ||
+                        sent.some(
+                          (i) => i.status === "sending" || i.status === "sent",
+                        ) ? (
+                          <View className="self-start">
+                            <StateMark state="running" size={16} />
+                          </View>
+                        ) : null}
+                      </>
+                    }
+                    ListEmptyComponent={
+                      readingHistory ? null : (
+                        <Text
+                          className={
+                            readError
+                              ? "text-[15px] text-destructive"
+                              : "text-[15px] text-faint"
+                          }
+                        >
+                          {readError || "Nothing recorded yet."}
+                        </Text>
+                      )
+                    }
+                  />
+                  <ToLatest
+                    list={list}
+                    shown={away}
+                    label="Back to the latest work"
+                  />
+                </View>
+                {staged && talk ? (
                   <TalkStage
                     working={state === "working" || state === "asks"}
                     doing={currentStep(blocks)}
@@ -1268,6 +1276,7 @@ function Composer({
       <DropHere accepts="images" {...attached.dropped} />
       <ComposerBox
         compact
+        keep={!!chip}
         loud={
           <ModeChip
             loud

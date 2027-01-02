@@ -55,11 +55,12 @@ function oklch(L: number, C: number, hue: number) {
  */
 export function lightOf(color: string): Light {
   const { hue, chroma } = hueOf(color);
+  // A theme in black and white: a pearl, warm where the light falls.
   if (chroma < 0.03)
     return {
-      color: oklch(0.62, 0.012, 200),
-      highlight: oklch(0.96, 0.006, 200),
-      shade: oklch(0.42, 0.02, 230),
+      color: oklch(0.84, 0.035, 70),
+      highlight: oklch(0.985, 0.012, 90),
+      shade: oklch(0.5, 0.075, 290),
     };
   const warm = hue < 115 || hue > 330;
   return {
@@ -81,6 +82,12 @@ export function lightOf(color: string): Light {
   };
 }
 
+/** With the microphone closed: a moon, with no color at all. */
+const OFF: Light = {
+  color: oklch(0.6, 0.012, 200),
+  highlight: oklch(0.93, 0.006, 200),
+  shade: oklch(0.36, 0.02, 230),
+};
 const read = (name: string) => {
   const at = getComputedStyle(document.documentElement)
     .getPropertyValue(`--color-${name}`)
@@ -90,7 +97,7 @@ const read = (name: string) => {
 const all = () => ({
   human: read("human"),
   agent: read("agent"),
-  faint: lightOf("#888888"),
+  faint: OFF,
 });
 
 /** The two lights of a talk in the theme in use: its person's and its session's. */

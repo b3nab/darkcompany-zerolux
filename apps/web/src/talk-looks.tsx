@@ -354,10 +354,13 @@ export function TalkStage({
   if (!talk || !talks) return <div ref={box} />;
   const quiet = talk.turn === "listening" || talk.turn === "hearing";
   // With something to look at under the words, the light makes room for it.
+  // What is left of the window, without the box, what one does and the words.
+  const room = tall - foot - 92;
+  const low = tall < 580;
   const size = Math.round(
     aside
-      ? Math.min(168, Math.max(96, tall * 0.19))
-      : Math.min(264, Math.max(132, tall * 0.34)),
+      ? Math.min(168, Math.max(low ? 64 : 72, room * 0.22))
+      : Math.min(264, Math.max(88, room - 216)),
   );
   return (
     <section
@@ -371,8 +374,9 @@ export function TalkStage({
     >
       <div
         className={cn(
-          "flex min-h-0 w-full flex-1 flex-col items-center justify-center pt-8",
-          aside ? "gap-6" : "gap-9",
+          "flex min-h-0 w-full flex-1 flex-col items-center justify-center",
+          low ? "pt-3" : "pt-8",
+          aside ? (low ? "gap-2" : "gap-6") : low ? "gap-5" : "gap-9",
         )}
       >
         <Light talk={talk} talks={talks} size={size} working={working} />
@@ -396,7 +400,12 @@ export function TalkStage({
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2 pt-6 pb-5">
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-2",
+          low ? "pt-2 pb-2" : "pt-6 pb-5",
+        )}
+      >
         <Silence talk={talk} talks={talks} />
         <Mute talk={talk} talks={talks} />
         <Act
