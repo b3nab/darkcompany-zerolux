@@ -64,7 +64,7 @@ import {
 import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart } from "./panes";
-import { useInTab } from "./strip";
+import { useInTab, useOver } from "./strip";
 import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark, Eyebrow } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -107,6 +107,10 @@ export function Meetings({
   const navigate = useNavigate();
   const roomId = (ready && params.get("room")) || undefined;
   const actor = (id: string) => workspace.actors.find((a) => a.id === id);
+  // Out of a room, nothing of it stays: its tab, if it has one, goes to another page.
+  const ends = useOver();
+  const out = (path: string) =>
+    ends ? ends(path) : navigate(path, { replace: true });
   const enter = (id?: string) => setParams(id ? { room: id } : {});
   /** What an agent of a meeting's conversation is up to, by the session it answers with. */
   const doing = (chatId: string | undefined, id: string) => {
@@ -205,12 +209,10 @@ export function Meetings({
           )
         );
       }}
-      leave={() => enter()}
+      leave={() => out("/meetings")}
       // Ended, the room closes and its conversation stays open; one never seen live, the
       // lobby.
-      ended={(chatId) =>
-        chatId ? navigate(`/chats/${chatId}`, { replace: true }) : enter()
-      }
+      ended={(chatId) => out(chatId ? `/chats/${chatId}` : "/meetings")}
     />
   );
 }
@@ -613,6 +615,7 @@ function Control({
   keys?: string;
   active?: boolean;
   danger?: boolean;
+  "data-leave"?: boolean;
 } & Omit<ComponentProps<"button">, "children">) {
   return (
     <Tooltip>
@@ -732,7 +735,15 @@ function Leave({ leave, end }: { leave: () => void; end?: () => void }) {
   const part =
     "grid h-12 place-items-center bg-destructive text-destructive-foreground transition-[filter] duration-150 outline-none hover:brightness-110 focus-visible:ring-3 focus-visible:ring-destructive/40 @max-lg:h-11 @max-sm:h-9.5";
   if (!end)
-    return <Control icon={PhoneOffIcon} label="Leave" danger onClick={leave} />;
+    return (
+      <Control
+        icon={PhoneOffIcon}
+        label="Leave"
+        danger
+        data-leave
+        onClick={leave}
+      />
+    );
   return (
     <span className="flex shrink-0 gap-px">
       <Tooltip>
@@ -741,6 +752,7 @@ function Leave({ leave, end }: { leave: () => void; end?: () => void }) {
             <button
               type="button"
               aria-label="Leave"
+              data-leave
               onClick={leave}
               className={cn(part, "w-13 rounded-l-full pl-1 @max-lg:w-11")}
             />

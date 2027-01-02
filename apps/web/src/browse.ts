@@ -177,6 +177,24 @@ export function close(b: Browse, group: number, tab: string): Browse {
         : [...b.closed, one].slice(-20),
   });
 }
+/**
+ * What a tab was on is over, as a call one leaves: another page takes its place in it, or it
+ * goes, where that page has a tab already.
+ */
+export function over(b: Browse, tab: string, path: string): Browse {
+  const group = b.groups.findIndex((list) => list.some((t) => t.id === tab));
+  const one = b.groups[group]?.find((t) => t.id === tab);
+  if (!one) return b;
+  const there = b.groups
+    .flat()
+    .find((t) => t !== one && keyOf(pathOf(t)) === keyOf(path));
+  if (!there)
+    return withTab(b, group, { ...one, paths: put(one.paths, one.at, path) });
+  const ahead = b.focus === group && b.front[group] === tab;
+  const left = settle(without(b, group, tab));
+  const at = left.groups.findIndex((list) => list.includes(there));
+  return ahead && at >= 0 ? show(left, at, there.id) : left;
+}
 /** Every other tab of the group, the pinned ones apart. */
 export const closeOthers = (b: Browse, group: number, tab: string): Browse =>
   b.groups[group]!.filter((one) => one.id !== tab && !one.pinned).reduce(

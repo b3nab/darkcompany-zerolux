@@ -12,6 +12,7 @@ import {
   inRoom,
   isBrowse,
   keyOf,
+  over,
   pathOf,
   pin,
   reopen,
@@ -119,4 +120,22 @@ test("the home is the first tab and stays, whatever is opened, moved or closed",
   expect(paths(now)).toEqual([["/", "/org"]]);
   expect(current(now)).toBe(current(before));
   expect(isBrowse(now)).toBe(true);
+});
+
+test("what a tab was on is over: another page takes its place, or the tab that page has comes forward", () => {
+  const call = visit(home(startWith("/chats/a")), "/meetings?room=r");
+  const left = over(call, current(call), "/meetings");
+  expect(paths(left)).toEqual([["/", "/chats/a", "/meetings"]]);
+  expect(addressOf(left)).toBe("/meetings");
+  const both = visit(add(startWith("/meetings"), "/org"), "/meetings?room=r");
+  const one = over(both, current(both), "/meetings");
+  expect(paths(one)).toEqual([["/meetings", "/org"]]);
+  expect(addressOf(one)).toBe("/meetings");
+  // Nor does it come back among those closed.
+  expect(one.closed).toEqual([]);
+  // Over behind another, it goes without taking one from where one is.
+  const behind = show(both, 0, both.groups[0]!.at(-2)!.id);
+  const quiet = over(behind, current(both), "/chats/a");
+  expect(addressOf(quiet)).toBe("/org");
+  expect(quiet.groups[0]!.some(inRoom)).toBe(false);
 });
