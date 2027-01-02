@@ -1,6 +1,13 @@
 import { useScreenReader } from "@/src/screen-reader";
-import { TalkButton, TalkRow, TalkTurn } from "@/components/talk";
-import { PresenceDock } from "@/components/talk-looks";
+import { MessageBody } from "@/components/message-body";
+import { TalkButton, TalkTurn } from "@/components/talk";
+import {
+  PresenceDock,
+  TalkActs,
+  TalkBeside,
+  TalkHelp,
+  TalkStage,
+} from "@/components/talk-looks";
 import { useReadMark, useTalkLook } from "@/src/talk-look";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
@@ -63,6 +70,9 @@ import {
   useSessionEnd,
   useSessionEvents,
   useSessionTurns,
+  currentStep,
+  talkState,
+  unheardOf,
   useTalk,
   useLatestSession,
   useSessionFiles,
@@ -502,6 +512,8 @@ export function SessionView({
       setBusy(false);
     }
   };
+  const talk = useTalk();
+  const look = useTalkLook();
   if (!session)
     return (
       <Screen back title="Session">
@@ -517,6 +529,32 @@ export function SessionView({
   const agent = workspace?.actors.find((a) => a.id === session.actor_id);
   // Without an agent, the session goes by its own title.
   const name = agent?.name ?? sessionName(session, []);
+  const asked = chat.approvals.find(
+    (one) => one.session_id === id && one.status === "pending",
+  );
+  const last = blocks.findLast(
+    (one) => one.kind === "text" || one.kind === "input",
+  );
+  const told = last?.kind === "text" ? unheardOf(last.text) : undefined;
+  const decide = (approval: Approval) => (
+    <ApprovalCard
+      approval={approval}
+      agent={agent ? name : harnessLabels[session.harness]}
+      face={
+        agent
+          ? { kind: "actor", actor: agent }
+          : {
+              kind: "harness",
+              harness: session.harness,
+            }
+      }
+      busy={busy}
+      decide={(decision, options) =>
+        void act(() => chat.decide(approval.id, decision, options))
+      }
+      answer={(answer) => void act(() => chat.answer(approval.id, answer))}
+    />
+  );
   const chatTitle = (chatId: string) =>
     chat.conversations.find((c) => c.id === chatId)?.title;
   return (
@@ -620,31 +658,7 @@ export function SessionView({
                           renderApproval={(approval: Approval) =>
                             // Its requests are its person's to decide; others see them wait.
                             approval.status === "pending" && access.mine ? (
-                              <ApprovalCard
-                                approval={approval}
-                                agent={
-                                  agent ? name : harnessLabels[session.harness]
-                                }
-                                face={
-                                  agent
-                                    ? { kind: "actor", actor: agent }
-                                    : {
-                                        kind: "harness",
-                                        harness: session.harness,
-                                      }
-                                }
-                                busy={busy}
-                                decide={(decision, options) =>
-                                  void act(() =>
-                                    chat.decide(approval.id, decision, options),
-                                  )
-                                }
-                                answer={(answer) =>
-                                  void act(() =>
-                                    chat.answer(approval.id, answer),
-                                  )
-                                }
-                              />
+                              decide(approval)
                             ) : (
                               <ApprovalReceipt
                                 approval={approval}
@@ -707,6 +721,21 @@ export function SessionView({
                   shown={away}
                   label="Back to the latest work"
                 />
+                {talk?.session === id && look === "stage" ? (
+                  <TalkStage
+                    working={state === "working" || state === "asks"}
+                    doing={currentStep(blocks)}
+                    aside={
+                      asked && access.mine ? (
+                        decide(asked)
+                      ) : talk.turn !== "hearing" &&
+                        talk.turn !== "sending" &&
+                        told ? (
+                        <MessageBody text={told} />
+                      ) : undefined
+                    }
+                  />
+                ) : null}
               </View>
             </Opened>
           </ToolRecord>
@@ -1219,7 +1248,9 @@ function Composer({
   const talk = useTalk();
   const look = useTalkLook();
   const talks = talk?.session === session.id;
-  useReadMark(session.id, look === "page");
+  useReadMark(session.id);
+  // Its light is beside the box, and the words in the page.
+  const beside = talks && (look === "page" || look === "companion");
   if (!access.write)
     return (
       <View
@@ -1252,6 +1283,7 @@ function Composer({
             {talks && look === "presence" ? (
               <PresenceDock working={stop.allowed} />
             ) : null}
+            {beside ? <TalkHelp /> : null}
           </>
         }
         error={notice || error || stop.error}
@@ -1265,12 +1297,14 @@ function Composer({
           onSelectionChange: (event) =>
             setCursor(event.nativeEvent.selection.start),
           placeholder: open
-            ? stop.allowed
-              ? `Queue for ${name}`
-              : // A long name takes the line: what else one can write would be cut.
-                name.length > 16
-                ? `Write to ${name}`
-                : `Write to ${name}, or / for commands`
+            ? beside && talk.turn !== "speaking"
+              ? talkState(talk)
+              : stop.allowed
+                ? `Queue for ${name}`
+                : // A long name takes the line: what else one can write would be cut.
+                  name.length > 16
+                  ? `Write to ${name}`
+                  : `Write to ${name}, or / for commands`
             : undefined,
         }}
         add={{
@@ -1347,10 +1381,10 @@ function Composer({
           discard: voice.discard,
         }}
         talk={{
-          on: talks && (look === "line" || look === "page"),
           busy: talks,
           start: open ? <TalkButton session={session.id} /> : null,
-          row: <TalkRow calm={look === "page"} />,
+          beside: beside ? <TalkBeside working={stop.allowed} /> : null,
+          acts: beside ? <TalkActs /> : null,
         }}
         action={action}
         onAction={act}

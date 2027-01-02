@@ -708,14 +708,12 @@ export function NewWork({
         send={() => void send()}
         voice={{ transcription: voice.available, hold: heldRecordings(BOX) }}
         talk={{
-          on: false,
           start: talks && !talk && folder && (
             <TalkStart
               start={() => void send(true)}
               disabled={busy || !ready}
             />
           ),
-          row: null,
         }}
       />
       {sheet}

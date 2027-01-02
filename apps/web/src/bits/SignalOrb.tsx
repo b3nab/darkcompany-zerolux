@@ -8,6 +8,10 @@ export interface SignalOrbProps {
   size?: number;
   color?: string;
   highlight?: string;
+  /** Its shade: a color of its own, so that the dark side is deep and not black. */
+  shade?: string;
+  /** How light its dark side stays, from 0 to 1. */
+  lift?: number;
   speed?: number;
   intensity?: number;
   sensitivity?: number;
@@ -26,6 +30,8 @@ uniform float time;
 uniform vec2 resolution;
 uniform vec3 tint;
 uniform vec3 light;
+uniform vec3 shade3;
+uniform float lift;
 uniform vec2 cursor;
 uniform vec4 motion;
 uniform float intensity;
@@ -79,7 +85,7 @@ void main() {
   if (coverage <= 0.0) { color = vec4(0.0); return; }
 
   vec3 mist = mix(light, vec3(1.0), 0.65);
-  vec3 deep = tint * vec3(0.17, 0.14, 0.28);
+  vec3 deep = shade3;
   float z = sqrt(max(0.0, 1.0 - dot(p, p)));
   float arc = 1.0 - z;
   vec2 q = p - cursor * vec2(0.12, 0.16) * z;
@@ -122,7 +128,7 @@ void main() {
   float fill = smoothstep(-0.12, 0.98, dot(p, vec2(0.76, -0.65)));
   float rim = arc*arc;
   float diffuse = smoothstep(-0.18, 0.88, key + 0.10*shade);
-  col *= 0.23 + 0.85*diffuse;
+  col *= mix(0.23, 0.72, lift) + mix(0.85, 0.40, lift)*diffuse;
   col = mix(col, mist, 0.18*smoothstep(0.62, 1.0, key + 0.11*shade));
   col += tint * fill * (0.17 + 0.65*arc);
   col = mix(col, light, rim*(0.2 + 0.46*fill + 0.52*smoothstep(-0.31, 0.65, key)));
@@ -168,12 +174,17 @@ const channel = (hex: string) => {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 };
 
+/** Where the drawing is: a sphere that takes the place of another goes on from there. */
+let drawn = 0;
+
 export default function SignalOrb({
   state = "thinking",
   level,
   size = 204,
   color = "#2852f5",
   highlight = "#7ec9ff",
+  shade = "#070b45",
+  lift = 0,
   speed = 1,
   intensity = 1,
   sensitivity = 1,
@@ -190,6 +201,8 @@ export default function SignalOrb({
     level,
     color,
     highlight,
+    shade,
+    lift,
     speed,
     intensity,
     sensitivity,
@@ -203,6 +216,8 @@ export default function SignalOrb({
       level,
       color,
       highlight,
+      shade,
+      lift,
       speed,
       intensity,
       sensitivity,
@@ -215,6 +230,8 @@ export default function SignalOrb({
     level,
     color,
     highlight,
+    shade,
+    lift,
     speed,
     intensity,
     sensitivity,
@@ -231,7 +248,7 @@ export default function SignalOrb({
     let visible = true;
     let frame = 0,
       previous = 0,
-      time = 0;
+      time = drawn;
     let x = 0,
       y = 0,
       px = 0,
@@ -243,6 +260,7 @@ export default function SignalOrb({
     let thinking = Number(settings.current.state === "thinking");
     let speaking = Number(settings.current.state === "speaking");
     let energy = 0;
+    const inks: Record<string, number[]> = {};
     let last = settings.current;
     const stop = () => {
       cancelAnimationFrame(frame);
@@ -276,7 +294,19 @@ export default function SignalOrb({
       const amplitude = Math.max(0, Math.min(1, signal * opts.sensitivity));
       if (!freeze)
         energy += (amplitude - energy) * (still ? 1 : 1 - Math.exp(-dt * 16));
-      if (!still) time += dt * velocity * opts.speed;
+      if (!still) drawn = time += dt * velocity * opts.speed;
+      // From one light to the other it turns, as a dawn does.
+      const turn = still ? 1 : 1 - Math.exp(-dt * 5);
+      for (const [name, hex] of [
+        ["tint", opts.color],
+        ["light", opts.highlight],
+        ["shade3", opts.shade],
+      ] as const) {
+        const to = channel(hex);
+        const now = (inks[name] ??= to);
+        inks[name] = now.map((v, i) => v + (to[i]! - v) * turn);
+        gl.uniform3fv(uniforms[name] ?? null, inks[name]!);
+      }
       px += ((opts.followPointer && !still ? x : 0) - px) * k;
       py += ((opts.followPointer && !still ? y : 0) - py) * k;
       gl.uniform1f(uniforms.time ?? null, time);
@@ -295,8 +325,7 @@ export default function SignalOrb({
       if (!program) return;
       const opts = settings.current;
       gl.uniform1f(uniforms.intensity ?? null, opts.intensity);
-      gl.uniform3fv(uniforms.tint ?? null, channel(opts.color));
-      gl.uniform3fv(uniforms.light ?? null, channel(opts.highlight));
+      gl.uniform1f(uniforms.lift ?? null, opts.lift);
       if (visible && !frame) frame = requestAnimationFrame(paint);
     };
     const resize = () => {
@@ -319,6 +348,8 @@ export default function SignalOrb({
         "resolution",
         "tint",
         "light",
+        "shade3",
+        "lift",
         "cursor",
         "motion",
       ])
@@ -391,8 +422,13 @@ export default function SignalOrb({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-[14%] rounded-full motion-safe:transition-opacity motion-safe:duration-500"
+        className="pointer-events-none"
+        // Written out: on the phone, in a browser, its classes are not made.
         style={{
+          position: "absolute",
+          inset: "14%",
+          borderRadius: "50%",
+          transition: "opacity .5s",
           opacity: state === "listening" ? 1 : 0,
           boxShadow:
             "0 -4cqw 18cqw 2cqw var(--so-high), 0 4cqw 22cqw 3cqw var(--so-low)",

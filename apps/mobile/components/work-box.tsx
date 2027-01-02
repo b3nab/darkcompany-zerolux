@@ -235,12 +235,10 @@ export function WorkBox({
           </>
         }
         talk={{
-          on: false,
           start:
             talks && (folder || agent?.main_session_id) ? (
               <TalkStart start={() => void send(true)} />
             ) : null,
-          row: null,
         }}
         voice={{
           issue: voice.issue,

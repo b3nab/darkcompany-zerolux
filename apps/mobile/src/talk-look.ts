@@ -1,6 +1,8 @@
-/** How a talk looks: in the box's line, as a presence, in the page, or in a card. */
-export type TalkLook = "line" | "presence" | "page" | "card";
-export const useTalkLook = (): TalkLook => "line";
+/** How a talk looks: a presence over the box, a scene, a light beside the box, or a companion. */
+export type TalkLook = "presence" | "stage" | "page" | "companion";
+export const useTalkLook = (): TalkLook => "presence";
+/** A presence grows to a scene, and a scene goes back to it. */
+export const setTalkLook = (_next: TalkLook) => {};
 
-/** Marks in the conversation what is being read; the row alone says it where it cannot. */
-export const useReadMark = (_session: string, _lights: boolean) => {};
+/** Marks in the conversation what is being read; the talk alone says it where it cannot. */
+export const useReadMark = (_session: string) => {};

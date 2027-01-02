@@ -245,8 +245,12 @@ const mouse = async (type: string, x: number, y: number, held = true) => {
 const pane = "[data-session-pane]";
 const has = (what: string, why: string, tries = 40) =>
   page.wait(what, why, tries);
+/** Its settings are there once one writes in it. */
+const openBox = () =>
+  page.js(`document.querySelector('${pane} textarea[data-composer]').focus()`);
 await flow("session: what it asks first, by key and by hand", async () => {
   await open("/w/hq/console/landing");
+  await openBox();
   await see("Asks first");
   await page.js(`document.querySelector('${pane} textarea').focus()`);
   for (const now of ["Accept edits", "Plan", "Auto"]) {
@@ -267,6 +271,7 @@ await flow("session: what it asks first, by key and by hand", async () => {
 });
 await flow("session: model, effort and fast in one place", async () => {
   await open("/w/hq/console/landing");
+  await openBox();
   await click("Opus 5.5");
   await click("Sonnet 5.6");
   await click("xhigh");
@@ -355,6 +360,7 @@ await flow("session: from one way to the other", async () => {
 });
 await flow("Codex: plan, sandbox and its skills", async () => {
   await open("/w/hq/console/attach");
+  await openBox();
   await click("On request, Workspace write");
   await click("Read only");
   await has(
@@ -1137,89 +1143,106 @@ const talks = (test: string, said: string, tries = 80) =>
     said,
     tries,
   );
-await flow(
-  "talk: one is heard, what it reads is marked where it is written, and it ends",
-  async () => {
-    await open("/w/hq/console/landing");
-    await page.js(`document.querySelector("[data-talk-start]").click()`);
-    await talks(`t?.dataset.talk === "hearing"`, "one is not heard");
-    await see("Sì, prova la prima schermata più scura", 120);
-    await talks(`t?.dataset.talk === "speaking"`, "it does not speak", 120);
-    await page.wait(
-      `CSS.highlights.has("read")`,
-      "what it reads is not marked",
-      60,
-    );
-    // Esc stops what it reads, and not its work.
-    await page.js(
-      `dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))`,
-    );
-    await talks(`t && t.dataset.talk !== "speaking"`, "it goes on reading");
-    await page.js(`document.querySelector("[data-talk-end]").click()`);
-    await talks(`!t`, "it does not end");
-    await page.wait(
-      `!!document.querySelector("[data-talk-start]")`,
-      "one cannot talk again",
-      20,
-    );
-  },
-);
-await flow(
-  "talk: it goes on elsewhere, comes back, and moves to another session",
-  async () => {
-    await open("/w/hq/console/landing");
-    await page.js(`document.querySelector("[data-talk-start]").click()`);
-    await talks(`!!t`, "it does not start");
-    await page.js(
-      `document.querySelector('a[href$="/console/invoices"]').click()`,
-    );
-    const line = `document.querySelector("[data-talk-line]")`;
-    await page.wait(
-      `!!${line} && !document.querySelector("[data-talk]")`,
-      "it is not on the window's line",
-      40,
-    );
-    await page.js(`${line}.querySelector("a").click()`);
-    await talks(
-      `!!t && !document.querySelector("[data-talk-line]")`,
-      "it does not come back",
-    );
-    await page.js(
-      `document.querySelector('a[href$="/console/invoices"]').click()`,
-    );
-    await page.wait(`!!${line}`, "it is not on the window's line", 40);
-    await page.js(`document.querySelector("[data-talk-start]").click()`);
-    await talks(
-      `!!t && !document.querySelector("[data-talk-line]")`,
-      "it does not move here",
-    );
-  },
-);
-await flow(
-  "talk: muted, only written, asked, and lost, each says so",
-  async () => {
-    await open("/w/hq/console/landing");
-    await page.js(`document.querySelector("[data-talk-start]").click()`);
-    await talks(`t?.dataset.talk === "listening"`, "it does not listen");
-    await click("Mute");
-    await talks(`t.dataset.muted === "true"`, "it is not muted");
-    await click("Unmute");
-    await talks(`!t.dataset.muted`, "it stays muted");
-    await click("Only write answers");
-    await talks(
-      `!!t.querySelector('[aria-label="Read answers aloud"]')`,
-      "it goes on reading",
-    );
-    await click("Read answers aloud");
-    for (const [what, test] of [
-      ["lost", `t.dataset.talk === "lost"`],
-      ["blocked", `!!t.querySelector(".text-destructive")`],
-      ["permission", `t.dataset.talk === "speaking"`],
-    ])
-      await page.js(`designTalk(${J(what)})`).then(() => talks(test!, what!));
-    await see("bunx playwright install webkit");
-  },
-);
+/** Each way a talk can look does all a talk does. */
+const wear = (look: string) =>
+  page.js(
+    `localStorage.setItem("zerolux-talk-look",${J(look)});dispatchEvent(new Event("talk-look"))`,
+  );
+for (const look of ["presence", "stage", "page", "companion"]) {
+  await flow(
+    `talk, ${look}: one is heard, what it reads is lit, and it ends`,
+    async () => {
+      await open("/w/hq/console/landing");
+      await wear(look);
+      await page.js(`document.querySelector("[data-talk-start]").click()`);
+      await talks(`t?.dataset.talk === "hearing"`, "one is not heard");
+      await see("Sì, prova la prima schermata più scura", 120);
+      await talks(`t?.dataset.talk === "speaking"`, "it does not speak", 120);
+      await page.wait(
+        look === "page" || look === "companion"
+          ? `CSS.highlights.has("unread")`
+          : `[...document.querySelectorAll("[data-talk] p span span")].some((one) => one.style.opacity === "0.45")`,
+        "what it reads is not lit",
+        60,
+      );
+      // Esc stops what it reads, and not its work.
+      await page.js(
+        `dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))`,
+      );
+      await talks(`t && t.dataset.talk !== "speaking"`, "it goes on reading");
+      await page.js(`document.querySelector("[data-talk-end]").click()`);
+      await talks(`!t`, "it does not end");
+      await page.wait(
+        `!!document.querySelector("[data-talk-start]")`,
+        "one cannot talk again",
+        20,
+      );
+    },
+  );
+  await flow(
+    `talk, ${look}: it goes on elsewhere, comes back, and moves to another session`,
+    async () => {
+      await open("/w/hq/console/landing");
+      await wear(look);
+      await page.js(`document.querySelector("[data-talk-start]").click()`);
+      await talks(`!!t`, "it does not start");
+      await page.js(
+        `document.querySelector('a[href$="/console/invoices"]').click()`,
+      );
+      // A companion is the same everywhere: of itself it says which session it is with.
+      const line =
+        look === "companion"
+          ? `document.querySelector('[data-talk-card]:has([aria-label^="Go to"])')`
+          : `document.querySelector("[data-talk-line]")`;
+      await page.wait(
+        `!!${line} && (${look === "companion"} || !document.querySelector("[data-talk]"))`,
+        "it is not on the window's line",
+        40,
+      );
+      await page.js(
+        `${line}.querySelector(${J(look === "companion" ? '[aria-label^="Go to"]' : "a")}).click()`,
+      );
+      await talks(`!!t && !${line}`, "it does not come back");
+      await page.js(
+        `document.querySelector('a[href$="/console/invoices"]').click()`,
+      );
+      await page.wait(`!!${line}`, "it is not on the window's line", 40);
+      await page.js(`document.querySelector("[data-talk-start]").click()`);
+      await talks(`!!t && !${line}`, "it does not move here");
+    },
+  );
+  await flow(
+    `talk, ${look}: muted, only written, asked, and lost, each says so`,
+    async () => {
+      await open("/w/hq/console/landing");
+      await wear(look);
+      await page.js(`document.querySelector("[data-talk-start]").click()`);
+      await talks(`t?.dataset.talk === "listening"`, "it does not listen");
+      await click("Mute");
+      await talks(`t.dataset.muted === "true"`, "it is not muted");
+      await click("Unmute");
+      await talks(`!t.dataset.muted`, "it stays muted");
+      await click("Only write answers");
+      await talks(
+        `!!document.querySelector('[aria-label="Read answers aloud"]')`,
+        "it goes on reading",
+      );
+      await click("Read answers aloud");
+      for (const [what, test] of [
+        ["lost", `t.dataset.talk === "lost"`],
+        [
+          "blocked",
+          look === "page"
+            ? `!!document.querySelector("form button, form a") && document.body.innerText.includes("Try again")`
+            : `t.innerText.includes("Try again")`,
+        ],
+        ["permission", `t.dataset.talk === "speaking"`],
+      ])
+        await page.js(`designTalk(${J(what)})`).then(() => talks(test!, what!));
+      await see("bunx playwright install webkit");
+    },
+  );
+}
 await flow("talk: a new session starts with one's voice", async () => {
   await open("/w/hq/new");
   await page.js(`document.querySelector("[data-talk-start]").click()`);

@@ -273,7 +273,7 @@
 ::highlight(unread) {
   color: color-mix(
     in oklab,
-    var(--color-foreground) 34%,
+    var(--color-foreground) 45%,
     var(--color-background)
   );
 }

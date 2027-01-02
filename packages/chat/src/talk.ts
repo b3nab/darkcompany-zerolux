@@ -95,3 +95,8 @@ export function talkState(talk: Talk): string {
       : "Say your answer";
   return "Listening";
 }
+
+/** Of an answer, what is shown and not read aloud: its first table, or its first code. */
+const SHOWN = /(^\|.*\|\n\|[ :|-]+\|(?:\n\|.*)*)|(^```[\s\S]*?^```)/m;
+export const unheardOf = (answer: string): string | undefined =>
+  SHOWN.exec(answer)?.[0];

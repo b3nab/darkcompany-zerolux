@@ -1270,7 +1270,14 @@ function Window({
                           data-voice-slot
                           className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
                         />
-                        <TalkOver chat={chat} actors={actors} />
+                        <TalkOver
+                          chat={chat}
+                          actors={actors}
+                          shown={[
+                            consoleId,
+                            ...fronts.map((path) => idAt("/console/:id", path)),
+                          ]}
+                        />
                         <TalkAway
                           chat={chat}
                           actors={actors}

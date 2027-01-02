@@ -77,6 +77,9 @@ import {
   useUnrecordedInputs,
   useSessionEvents,
   useSessionTurns,
+  currentStep,
+  talkState,
+  unheardOf,
   useTalk,
   useSessionFiles,
   useQueue,
@@ -95,6 +98,9 @@ import {
   voiceSessionKey,
   whenLooking,
   withMention,
+  type Approval,
+  type SessionBlock,
+  type Talk,
 } from "@zerolux/chat";
 import type {
   Caret,
@@ -193,8 +199,16 @@ import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
 import { useInUse, useInTab } from "./strip";
-import { TalkButton, TalkRow, TalkTurn, useTalkKeys } from "./talk";
-import { PresenceDock } from "./talk-looks";
+import { MessageText } from "@/components/message-text";
+import { TalkButton, TalkTurn, useTalkKeys } from "./talk";
+import {
+  PresenceDock,
+  TalkActs,
+  TalkBeside,
+  TalkHelp,
+  TalkStage,
+} from "./talk-looks";
+import type { Waits } from "./talk-looks";
 import { useTalkLook } from "./talk-look";
 import { useReadMark } from "./read-mark";
 
@@ -511,11 +525,17 @@ export function SessionView({
   // The agent's words, heard in its voice or the standard one.
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
   const look = useTalkLook();
+  const talking = useTalk();
+  const other = chat.sessions.find((one) => one.id === talking?.waits);
+  const waits = other && {
+    title: other.title || "Session",
+    to: `/console/${other.id}`,
+  };
   useReadMark(
     session.id,
     () => document.querySelector(`[data-session-pane="${session.id}"]`),
-    look === "page",
-    look === "presence",
+    look === "page" || look === "companion",
+    look === "presence" || look === "stage",
   );
   // The new title while renaming.
   const [title, setTitle] = useState<string>();
@@ -1190,7 +1210,7 @@ export function SessionView({
   return (
     <SessionFilesProvider files={files}>
       <SessionAgents.Provider value={agents}>
-        <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="@container/view flex min-h-0 min-w-0 flex-1">
           <div
             ref={measurePane}
             data-session-pane={session.id}
@@ -1573,7 +1593,9 @@ export function SessionView({
                         show={() => thread!.show(chapter.session_id)}
                       />
                     ))}
-                    {look === "page" && <TalkTurn session={session.id} />}
+                    {(look === "page" || look === "companion") && (
+                      <TalkTurn session={session.id} />
+                    )}
                   </div>
                   <ToLatest
                     shown={reading.away}
@@ -1582,6 +1604,32 @@ export function SessionView({
                   />
                   <div aria-hidden className="h-(--room)" />
                 </div>
+                {look === "stage" && talking?.session === session.id && (
+                  <TalkStage
+                    working={working}
+                    doing={currentStep(blocks)}
+                    waits={waits}
+                    aside={unheard(
+                      blocks,
+                      talking,
+                      chat.approvals.find(
+                        (one) =>
+                          one.session_id === session.id &&
+                          one.status === "pending",
+                      ),
+                      (approval) => (
+                        <ApprovalCard
+                          approval={approval}
+                          chat={chat}
+                          actors={actors}
+                          busy={busy}
+                          perform={perform}
+                        />
+                      ),
+                    )}
+                    foot={foot}
+                  />
+                )}
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
                   <SessionInput
                     key={session.id}
@@ -1591,6 +1639,7 @@ export function SessionView({
                     // The earliest one read is shown: what is before it in the record is read.
                     earlier={more ? earlier : undefined}
                     session={session}
+                    waits={waits}
                     name={name}
                     owner={access.write}
                     working={working}
@@ -1692,12 +1741,7 @@ export function SessionView({
               </aside>
             )}
           </div>
-          {inTab && (
-            <ViewRail
-              items={besides}
-              narrow={paneWidth !== undefined && paneWidth < 680}
-            />
-          )}
+          {inTab && <ViewRail items={besides} />}
         </div>
         <AskOnTheSide
           session={session.id}
@@ -1729,6 +1773,7 @@ function SessionInput({
   written,
   earlier,
   session,
+  waits,
   name,
   owner,
   working,
@@ -1757,6 +1802,8 @@ function SessionInput({
   /** A question besides its work, which it goes on with. */
   ask?: () => void;
   session: ChatSession;
+  /** Another session that waits for its person, said where they talk. */
+  waits?: Waits;
   name: string;
   owner: boolean;
   working: boolean;
@@ -1949,9 +1996,11 @@ function SessionInput({
       placeholder={
         !owner
           ? "Read only"
-          : working
-            ? `Queue for ${name}`
-            : (next ?? `Write to ${name}`)
+          : talk && talks && look === "page" && talk.turn !== "speaking"
+            ? talkState(talk)
+            : working
+              ? `Queue for ${name}`
+              : (next ?? `Write to ${name}`)
       }
       hint={next ? "Tab" : undefined}
       takeHint={next ? () => place(next, next.length) : undefined}
@@ -2039,7 +2088,10 @@ function SessionInput({
       above={
         <>
           {children}
-          {talks && look === "presence" && <PresenceDock working={working} />}
+          {talks && look === "presence" && (
+            <PresenceDock working={working} waits={waits} />
+          )}
+          {talks && look === "page" && <TalkHelp waits={waits} />}
           {suggestions.length > 0 && (
             <div
               role="group"
@@ -2183,10 +2235,10 @@ function SessionInput({
       compact
       room={room}
       talk={{
-        on: talks && (look === "line" || look === "page"),
         busy: talks,
+        beside: talks && look === "page" && <TalkBeside working={working} />,
+        acts: talks && look === "page" && <TalkActs />,
         start: owner && <TalkButton session={session.id} />,
-        row: <TalkRow calm={look === "page"} />,
       }}
       send={() => void submit("queue")}
       // Into a turn or in place of it: there is none while only their command runs.
@@ -2444,6 +2496,22 @@ function Going({
       )}
     </>
   );
+}
+
+/** Under the words of a talk: a request, or what of the answer cannot be read aloud. */
+function unheard(
+  blocks: SessionBlock[],
+  talk: Talk,
+  ask: Approval | undefined,
+  card: (approval: Approval) => ReactNode,
+): ReactNode {
+  if (ask) return card(ask);
+  if (talk.turn === "hearing" || talk.turn === "sending") return undefined;
+  const last = blocks.findLast(
+    (one) => one.kind === "text" || one.kind === "input",
+  );
+  const found = last?.kind === "text" && unheardOf(last.text);
+  return found ? <MessageText text={found} /> : undefined;
 }
 
 /**

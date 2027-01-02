@@ -293,23 +293,43 @@ nav.innerHTML = groups
   )
   .join("");
 /** The ways it can look, side by side on the same conversation. */
-const looks: [string, string][] = [
-  ["1 · Nella riga", "line"],
-  ["2 · Presenza", "presence"],
-  ["3 · La pagina si accende", "page"],
-  ["4 · Riquadro", "card"],
+const looks: [string, string, string][] = [
+  [
+    "1 · Presenza",
+    "presence",
+    "La luce sopra il campo, le parole grandi. La conversazione resta sopra.",
+  ],
+  [
+    "2 · Scena",
+    "stage",
+    "La sessione si fa da parte. Ciò che non si può ascoltare compare sotto le parole.",
+  ],
+  [
+    "3 · Pagina",
+    "page",
+    "La luce accanto al campo. La risposta si accende mentre la dice.",
+  ],
+  [
+    "4 · Compagna",
+    "companion",
+    "La luce libera, dove la metti. Ti segue in tutta l'app.",
+  ],
 ];
 const LOOK = "zerolux-talk-look";
 // `/design?look=presence#/w/…` opens on that proposal.
 const wanted = new URLSearchParams(location.search).get("look");
 if (wanted) localStorage.setItem(LOOK, wanted);
-const lookNow = () => localStorage.getItem(LOOK) ?? "line";
+const lookNow = () =>
+  looks.find(([, what]) => what === localStorage.getItem(LOOK))?.[1] ??
+  "presence";
 function drawLooks() {
   for (const b of document.querySelectorAll<HTMLElement>("[data-look]"))
     b.classList.toggle("on", b.dataset.look === lookNow());
+  const said = document.querySelector(".talks small");
+  if (said) said.textContent = looks.find(([, what]) => what === lookNow())![2];
 }
 $(".talks").innerHTML =
-  `<span>Proposta</span><div class="seg looks">${looks.map(([words, what]) => `<button data-look="${what}">${words}</button>`).join("")}</div><i></i><span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
+  `<span>Proposta</span><div class="seg looks">${looks.map(([words, what]) => `<button data-look="${what}">${words}</button>`).join("")}</div><small></small><i></i><span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
 const marks = { seen: "●", app: "◐", new: "○", no: "" };
 const says = {
   seen: "nell'app, provata con l'harness vero",
