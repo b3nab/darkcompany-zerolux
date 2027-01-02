@@ -93,13 +93,13 @@ pub async fn record(op: &str, record: &RecordRef, params: &Value) -> Result<Valu
             page.events = page.events.into_iter().map(|item| item.light()).collect();
             json!(page)
         }
-        // What was asked of it, from the beginning: a page holds only the latest.
+        // What was asked of it and its plan, from the beginning: a page holds only the latest.
         "turns" => {
-            let turns = match path {
+            let said = match path {
                 Some(path) => crate::native_output::turns(&row.harness, &path).await?,
-                None => Vec::new(),
+                None => Default::default(),
             };
-            json!({"turns": turns})
+            json!({"turns": said.turns, "plan": said.plan})
         }
         "claude_goal" if row.harness == "claude-code" => {
             let status = match path {

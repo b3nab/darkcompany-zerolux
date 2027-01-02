@@ -46,7 +46,6 @@ import {
   inputImageTypes,
   isLooking,
   kernelUrl,
-  latestPlan,
   mentionAt,
   pieceTab,
   placeApprovals,
@@ -192,7 +191,7 @@ import { useHarness } from "./harness";
 import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
-import { useInTab } from "./strip";
+import { useInUse, useInTab } from "./strip";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -524,7 +523,7 @@ export function SessionView({
   // Its record as it is drawn: made again only when the record changes, not at every word
   // the session streams.
   const blocks = useMemo(() => sessionBlocks(events), [events]);
-  const turns = useSessionTurns(
+  const { turns, plan } = useSessionTurns(
     session.id,
     { events, more, anew },
     blocks,
@@ -591,7 +590,6 @@ export function SessionView({
   const refused = useQueueError(session.id);
   // How full its context is and what it has used, as its harness last said.
   const usage = useSessionUsage(session.id, chat.live);
-  const plan = latestPlan(blocks);
   // The turn waits on something it runs.
   const waitsOnTool = blocks.some(
     (block) => block.kind === "tool" && !block.result && !block.stopped,
@@ -1152,14 +1150,23 @@ export function SessionView({
   const chapterAt = ((at) => (at < 0 ? chapters.length : at))(
     chapters.findIndex((chapter) => chapter.session_id === session.id),
   );
+  const inUse = useRef(true);
+  inUse.current = useInUse();
   useEffect(() => {
     if (!(working || ownCommand) || !access.write) return;
     // Esc stops the turn, as in the harness itself, unless a dialog or menu takes it.
     const stop = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if ((event.target as Element).closest?.("[role=dialog],[role=menu]"))
-        return;
-      interrupt();
+      const at = event.target as Element;
+      if (at.closest?.("[role=dialog],[role=menu]")) return;
+      // Pressed in another part of the window it is not for this session.
+      const here =
+        at
+          .closest?.("[data-session-pane]")
+          ?.getAttribute("data-session-pane") === session.id ||
+        (inUse.current &&
+          (at === document.body || !!at.closest?.("[role=tab]")));
+      if (here) interrupt();
     };
     window.addEventListener("keydown", stop);
     return () => window.removeEventListener("keydown", stop);
@@ -1172,7 +1179,7 @@ export function SessionView({
         <div className="flex min-h-0 min-w-0 flex-1">
           <div
             ref={measurePane}
-            data-session-pane
+            data-session-pane={session.id}
             className="relative flex min-h-0 min-w-0 flex-1"
           >
             <SidePanel

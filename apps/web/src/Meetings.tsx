@@ -66,6 +66,7 @@ import {
 import { Coming } from "@/components/coming";
 import { HeadEnd, HeadStart, PageHead } from "./panes";
 import { useInTab, useOver } from "./strip";
+import { Guard } from "./guard";
 import { Media, Stage, Subtitles } from "./Stage";
 import { ActorMark } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
@@ -544,7 +545,7 @@ function Room({
           {meeting?.title ?? "Chat"}
         </h2>
       </header>
-      {chatId && conversation(chatId)}
+      {chatId && <Guard of={chatId}>{conversation(chatId)}</Guard>}
     </aside>
   );
   if (!wide && talk)
@@ -608,26 +609,31 @@ function Room({
             </p>
           )}
           {room.live && (
-            <Stage
-              seats={room.seats}
-              invited={invited}
-              actor={actor}
-              doing={(id) => doing(seen.current?.chat_id, id)}
-              // Nobody else here: the place beside is theirs to fill.
-              beside={
-                room.seats.length + invited.length === 1 ? (
-                  <div className="@container absolute inset-x-2 inset-y-4 flex overflow-y-auto px-3">
-                    <div className="m-auto w-full max-w-60 @md:max-w-100">
-                      <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
-                        <UserPlusIcon className="size-4.5" strokeWidth={1.7} />
-                        Invite
-                      </h2>
-                      <Invitable {...inviting} />
+            <Guard small>
+              <Stage
+                seats={room.seats}
+                invited={invited}
+                actor={actor}
+                doing={(id) => doing(seen.current?.chat_id, id)}
+                // Nobody else here: the place beside is theirs to fill.
+                beside={
+                  room.seats.length + invited.length === 1 ? (
+                    <div className="@container absolute inset-x-2 inset-y-4 flex overflow-y-auto px-3">
+                      <div className="m-auto w-full max-w-60 @md:max-w-100">
+                        <h2 className="flex items-center gap-2 px-1.5 pb-3 text-[15px] font-medium">
+                          <UserPlusIcon
+                            className="size-4.5"
+                            strokeWidth={1.7}
+                          />
+                          Invite
+                        </h2>
+                        <Invitable {...inviting} />
+                      </div>
                     </div>
-                  </div>
-                ) : undefined
-              }
-            />
+                  ) : undefined
+                }
+              />
+            </Guard>
           )}
           {room.live && captions && (
             <Subtitles lines={room.subtitles} actor={actor} />

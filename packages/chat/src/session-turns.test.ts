@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { sessionBlocks } from "./session-events";
 import type { SessionEvent } from "./session-events";
-import { sessionTurns, turnWidths } from "./session-turns";
+import { sessionPlan, sessionTurns, turnWidths } from "./session-turns";
 import type { RecordedTurn } from "./session-turns";
 
 const time = (minute: number) =>
@@ -80,6 +80,41 @@ test("a turn corrected later is none of the session's, though it was asked befor
     input(60, "corrected", 12),
   ];
   expect(read(whole, page).map((t) => t.words)).toEqual(["first", "corrected"]);
+});
+
+test("a session's plan is there, however long ago it was written, and what is read moves it on", () => {
+  const call = (at: number, id: string, step: string): SessionEvent[] => [
+    {
+      at,
+      time: time(1),
+      type: "tool_call",
+      id,
+      name: "update_plan",
+      input: { plan: [{ step, status: "pending" }] },
+    },
+    {
+      at: at + 1,
+      time: time(1),
+      type: "tool_result",
+      id,
+      output: "",
+      error: false,
+    },
+  ];
+  const steps = (recorded: SessionEvent[], events: SessionEvent[]) =>
+    sessionPlan(recorded, events, sessionBlocks(events))?.map(
+      ({ text }) => text,
+    );
+  const long = [input(50, "go on", 5), said(60, 6)];
+  expect(steps([], long)).toBeUndefined();
+  expect(steps(call(10, "a", "aspen"), long)).toEqual(["aspen"]);
+  expect(
+    steps(call(10, "a", "aspen"), [...long, ...call(70, "b", "birch")]),
+  ).toEqual(["birch"]);
+  // What is read says it itself: it is not told twice.
+  expect(steps(call(50, "a", "aspen"), call(50, "a", "aspen"))).toEqual([
+    "aspen",
+  ]);
 });
 
 test("the turns fill the line while they fit, and take their least once they do not", () => {

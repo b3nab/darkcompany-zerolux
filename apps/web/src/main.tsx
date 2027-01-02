@@ -1,6 +1,7 @@
 import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { Guard } from "./guard";
 import { MotionSettings } from "./motion";
 import { preloadRenderer } from "./components/message-text";
 import { keepDraftsIn, keepHomesIn, lookWith } from "@zerolux/chat";
@@ -65,19 +66,21 @@ const Kit =
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <MotionSettings>
-      {Kit ? (
-        <Suspense>
-          <Kit />
-        </Suspense>
-      ) : trayPanel() ? (
-        <TrayPanel />
-      ) : voicePill() ? (
-        <VoicePill />
-      ) : (
-        <WorkspaceRoot>
-          <App />
-        </WorkspaceRoot>
-      )}
+      <Guard whole>
+        {Kit ? (
+          <Suspense>
+            <Kit />
+          </Suspense>
+        ) : trayPanel() ? (
+          <TrayPanel />
+        ) : voicePill() ? (
+          <VoicePill />
+        ) : (
+          <WorkspaceRoot>
+            <App />
+          </WorkspaceRoot>
+        )}
+      </Guard>
     </MotionSettings>
   </StrictMode>,
 );

@@ -376,6 +376,19 @@ export function WorkspaceRoot({ children }: { children: ReactNode }) {
     [connection, settle],
   );
   useEffect(() => () => connection.dispose(), [connection]);
+  // Back to what another workspace showed, or to the list of them: the address says which.
+  const went = useEffectEvent(() => {
+    if (stage.kind !== "in" && stage.kind !== "choose") return;
+    const under =
+      stage.kind === "in" &&
+      `${location.pathname}/`.startsWith(`${stage.basename}/`) &&
+      (stage.basename || !location.pathname.startsWith(WORKSPACES_PAGE));
+    if (!under) void settle();
+  });
+  useEffect(() => {
+    addEventListener("popstate", went);
+    return () => removeEventListener("popstate", went);
+  }, []);
   // An unreachable kernel, often one restarting, is asked again until it answers.
   useEffect(() => {
     if (stage.kind !== "failed") return;

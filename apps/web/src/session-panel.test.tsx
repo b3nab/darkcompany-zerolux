@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useState } from "react";
+import type { Browse } from "./browse";
 import { testWindow } from "./test-window";
 import type {
   Chat,
@@ -1472,4 +1473,88 @@ test("in a tab, what a session opens beside itself is at its edge: one at a time
     document.querySelectorAll('[role="tablist"] ~ * [aria-pressed]').length,
   ).toBe(0);
   MotionGlobalConfig.skipAnimations = skip;
+});
+
+test("Esc stops the session it is pressed in, and with two side by side never the other", async () => {
+  const { TabPanes } = await import("./strip");
+  const { beside, show, startWith } = await import("./browse");
+  const { MotionGlobalConfig } = await import("motion/react");
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const working = { activity: "working", can_control: true } as const;
+  const sessions = ["left", "right"].map((id) => fixture({ id, ...working }));
+  const stopped: string[] = [];
+  const chat = {
+    ...chatOf(sessions),
+    interrupt: async (id: string) => void stopped.push(id),
+  } as unknown as Chat;
+  const two = beside(startWith("/console/left"), "/console/right");
+  let go!: (change: (b: Browse) => Browse) => void;
+  function Sides() {
+    const [browse, change] = useState(two);
+    go = change;
+    return (
+      <TabPanes
+        tabs={{ browse, go }}
+        label={() => ({ title: "Fixture", mark: null })}
+        page={(path) => {
+          const one = sessions.find(({ id }) => path.endsWith(id))!;
+          return (
+            <SessionView
+              key={one.id}
+              session={one}
+              chat={chat}
+              actors={people}
+              busy={false}
+              perform={async (work) => {
+                await work();
+                return true;
+              }}
+            />
+          );
+        }}
+      />
+    );
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  try {
+    await act(async () =>
+      root!.render(
+        <MemoryRouter>
+          <Sides />
+        </MemoryRouter>,
+      ),
+    );
+    await settle();
+    const escape = async (at: Element) => {
+      stopped.length = 0;
+      await act(async () => {
+        at.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      await settle();
+      return stopped.slice();
+    };
+    const pane = (id: string) =>
+      document.querySelector(`[data-session-pane="${id}"]`)!;
+    expect(await escape(pane("left"))).toEqual(["left"]);
+    expect(await escape(pane("right"))).toEqual(["right"]);
+    // With nothing under the keyboard, the side in use.
+    for (const side of [1, 0]) {
+      await act(async () => go((b) => show(b, side, b.front[side]!)));
+      expect(await escape(document.body)).toEqual([["left", "right"][side]!]);
+    }
+    // Anywhere else in the window, none.
+    const elsewhere = document.body.appendChild(
+      document.createElement("input"),
+    );
+    expect(await escape(elsewhere)).toEqual([]);
+  } finally {
+    MotionGlobalConfig.skipAnimations = skip;
+  }
 });

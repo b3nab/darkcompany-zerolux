@@ -5,7 +5,7 @@ import { pageOf } from "./routes";
  * open in the tab they are in; one already open comes forward instead of opening twice. One
  * group, or two side by side. The home is the first of them, pinned, and always there.
  */
-interface Tab {
+export interface Tab {
   id: string;
   /** Where it has been, and where it is now among them. */
   paths: string[];
