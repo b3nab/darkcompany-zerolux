@@ -17,7 +17,9 @@ import type { Talk, Talks } from "@zerolux/chat";
 import { Link } from "react-router";
 import { desktopConnection, openMicrophoneSettings } from "./desktop";
 import { Presence } from "./talk-presence";
-import { setTalkLook } from "./talk-look";
+import { Figure } from "./talk-figures";
+import type { TalkStop } from "./talk-figures";
+import { setTalkLook, useTalkFigure } from "./talk-look";
 import { useReducedMotion } from "./motion";
 
 /** One of a talk's controls: an icon, until one is on it. */
@@ -226,7 +228,7 @@ function Words({
         ) : (
           <span className="text-human-foreground">{words}</span>
         )
-      ) : talk.turn === "hearing" ? (
+      ) : talk.turn === "hearing" && talkOpen(talk) ? (
         " "
       ) : (
         talkState(talk)
@@ -284,17 +286,83 @@ export interface Waits {
   to: string;
 }
 
+/** What a talk drawn as something tells of its session. */
+interface Told {
+  doing?: string;
+  stops?: TalkStop[];
+  /** Whom one talks with. */
+  name: string;
+}
+/** What one does with a talk, in a row of its own. */
+function FigureActs({
+  talk,
+  talks,
+  grow,
+}: {
+  talk: Talk;
+  talks: Talks;
+  /** It can be made larger; otherwise it goes back to the conversation. */
+  grow?: boolean;
+}) {
+  return (
+    <div className="-mr-2 flex shrink-0 items-center gap-1">
+      <Silence talk={talk} talks={talks} />
+      <Mute talk={talk} talks={talks} />
+      {grow ? (
+        <Act label="Make it larger" onClick={() => setTalkLook("stage")}>
+          <Maximize2Icon />
+        </Act>
+      ) : (
+        <Act
+          label="Back to the conversation"
+          onClick={() => setTalkLook("presence")}
+        >
+          <Minimize2Icon />
+        </Act>
+      )}
+      <End talks={talks} />
+    </div>
+  );
+}
+
 /** As a presence: over the box, with the words large under the conversation. */
 export function PresenceDock({
   working,
   waits,
+  ...rest
 }: {
   working: boolean;
   waits?: Waits;
-}) {
+} & Told) {
   const talk = useTalk();
   const talks = useTalks();
+  const figure = useTalkFigure();
   if (!talk || !talks) return null;
+  if (figure !== "orb")
+    return (
+      <div
+        data-talk={talk.turn}
+        data-muted={talk.muted || undefined}
+        role="group"
+        aria-label="Talk"
+        className="-mx-3 -mb-2 flex justify-center bg-[linear-gradient(to_top,var(--color-background)_82%,transparent)] px-4 pt-14 pb-5"
+      >
+        <Figure
+          {...rest}
+          kind={figure}
+          place="dock"
+          talk={talk}
+          talks={talks}
+          working={working}
+          help={
+            (talk.error || waits) && (
+              <Help talk={talk} talks={talks} waits={waits} />
+            )
+          }
+          acts={<FigureActs talk={talk} talks={talks} grow />}
+        />
+      </div>
+    );
   return (
     <div
       data-talk={talk.turn}
@@ -332,26 +400,75 @@ export function TalkStage({
   aside,
   waits,
   foot,
+  stops,
+  name,
 }: {
   working: boolean;
   waits?: Waits;
-  /** What the session does now, while nobody speaks. */
-  doing?: string;
   aside?: ReactNode;
   /** The room the box takes under it. */
   foot: number;
-}) {
+} & Told) {
   const talk = useTalk();
   const talks = useTalks();
   const box = useRef<HTMLDivElement>(null);
   const [tall, setTall] = useState(720);
+  const [wide, setWide] = useState(900);
+  const figure = useTalkFigure();
   useEffect(() => {
     const at = box.current!;
-    const watch = new ResizeObserver(() => setTall(at.clientHeight));
+    const watch = new ResizeObserver(() => {
+      setTall(at.clientHeight);
+      setWide(at.clientWidth);
+    });
     watch.observe(at);
     return () => watch.disconnect();
   }, []);
   if (!talk || !talks) return <div ref={box} />;
+  if (figure !== "orb") {
+    // Those that begin at the left keep the box's own edge.
+    const centered = figure === "glass" || figure === "board";
+    return (
+      <section
+        ref={box}
+        data-talk={talk.turn}
+        data-talk-stage
+        data-muted={talk.muted || undefined}
+        aria-label="Talk"
+        style={{ paddingBottom: foot }}
+        className="absolute inset-0 z-[9] flex animate-in flex-col items-center bg-background px-5 duration-300 fade-in"
+      >
+        <div className="flex min-h-0 w-full max-w-3xl flex-1 flex-col justify-center pt-6">
+          <Figure
+            kind={figure}
+            place="stage"
+            narrow={wide < 560}
+            tall={tall - foot - 76}
+            talk={talk}
+            talks={talks}
+            working={working}
+            doing={doing}
+            stops={stops}
+            name={name}
+            aside={aside}
+            help={
+              (talk.error || waits) && (
+                <Help talk={talk} talks={talks} waits={waits} />
+              )
+            }
+          />
+        </div>
+        <div
+          className={cn(
+            "flex w-full max-w-3xl shrink-0 pt-4 pb-4",
+            centered ? "justify-center" : "-ml-6 justify-start",
+          )}
+        >
+          <FigureActs talk={talk} talks={talks} />
+        </div>
+      </section>
+    );
+  }
   const quiet = talk.turn === "listening" || talk.turn === "hearing";
   // With something to look at under the words, the light makes room for it.
   // What is left of the window, without the box, what one does and the words.

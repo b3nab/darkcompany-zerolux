@@ -1,7 +1,11 @@
 import { useReadMark as useMark } from "../../web/src/read-mark";
-import { setTalkLook, useTalkLook } from "../../web/src/talk-look";
-export type { TalkLook } from "../../web/src/talk-look";
-export { setTalkLook, useTalkLook };
+import {
+  setTalkLook,
+  useTalkFigure,
+  useTalkLook,
+} from "../../web/src/talk-look";
+export type { TalkFigure, TalkLook } from "../../web/src/talk-look";
+export { setTalkLook, useTalkFigure, useTalkLook };
 export const useReadMark = (session: string) => {
   const look = useTalkLook();
   const page = look === "page" || look === "companion";

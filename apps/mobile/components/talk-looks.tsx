@@ -32,7 +32,9 @@ import { Presence } from "@/components/talk-orb";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { useOpenSession } from "@/src/kernel";
-import { setTalkLook, useTalkLook } from "@/src/talk-look";
+import { Figure } from "@/components/talk-figure";
+import type { TalkStop } from "@/components/talk-figure";
+import { setTalkLook, useTalkFigure, useTalkLook } from "@/src/talk-look";
 
 /** One of a talk's controls: an icon, until one is on it. */
 function Act({
@@ -193,7 +195,8 @@ function Words({
                   : "text-muted-foreground",
           )}
         >
-          {words ?? (talk.turn === "hearing" ? " " : talkState(talk))}
+          {words ??
+            (talk.turn === "hearing" && talkOpen(talk) ? " " : talkState(talk))}
         </Text>
       )}
     </Animated.View>
@@ -201,7 +204,7 @@ function Words({
 }
 
 /** What one can do about what the words say. */
-export function TalkHelp() {
+export function TalkHelp({ start }: { start?: boolean } = {}) {
   const talk = useTalk();
   const talks = useTalks();
   const open = useOpenSession();
@@ -218,7 +221,10 @@ export function TalkHelp() {
             ? talks.start(talk.session)
             : router.push(`/session/${waits!.id}`)
       }
-      className="h-11 justify-center self-center rounded-full px-4 active:bg-accent"
+      className={cn(
+        "h-11 justify-center rounded-full px-4 active:bg-accent",
+        start ? "-ml-1 self-start" : "self-center",
+      )}
     >
       <Text
         numberOfLines={1}
@@ -237,11 +243,69 @@ export function TalkHelp() {
   );
 }
 
+/** What a talk drawn as something tells of its session. */
+interface Told {
+  doing?: string;
+  stops?: TalkStop[];
+  /** Whom one talks with. */
+  name: string;
+}
+/** Those whose words begin at the left. */
+const STARTS = new Set(["words", "track", "signal"]);
+function FigureActs({
+  figure,
+  talk,
+  talks,
+  grow,
+}: Own & { figure: string; grow?: boolean }) {
+  return (
+    <View
+      className={cn(
+        "flex-row items-center gap-2",
+        STARTS.has(figure) ? "-ml-3 self-start" : "self-center",
+      )}
+    >
+      <Silence talk={talk} talks={talks} />
+      <Mute talk={talk} talks={talks} />
+      <Act
+        icon={grow ? Maximize2Icon : Minimize2Icon}
+        label={grow ? "Make it larger" : "Back to the conversation"}
+        onPress={() => setTalkLook(grow ? "stage" : "presence")}
+      />
+      <End talks={talks} />
+    </View>
+  );
+}
+
 /** As a presence: over the box, with the words large under the conversation. */
-export function PresenceDock({ working }: { working: boolean }) {
+export function PresenceDock({
+  working,
+  ...told
+}: { working: boolean } & Told) {
   const talk = useTalk();
   const talks = useTalks();
+  const figure = useTalkFigure();
   if (!talk || !talks) return null;
+  if (figure !== "orb")
+    return (
+      <View
+        nativeID="talk-dock"
+        accessibilityLabel="Talk"
+        className="gap-1 px-2.5 pt-4 pb-1"
+      >
+        <Figure
+          {...told}
+          kind={figure}
+          place="dock"
+          narrow
+          talk={talk}
+          talks={talks}
+          working={working}
+          help={<TalkHelp start={STARTS.has(figure)} />}
+        />
+        <FigureActs figure={figure} talk={talk} talks={talks} grow />
+      </View>
+    );
   return (
     <View
       nativeID="talk-dock"
@@ -280,15 +344,49 @@ export function TalkStage({
   working,
   doing,
   aside,
+  stops,
+  name,
 }: {
   working: boolean;
-  doing?: string;
   aside?: ReactNode;
-}) {
+} & Told) {
   const talk = useTalk();
   const talks = useTalks();
   const [tall, setTall] = useState(600);
+  const figure = useTalkFigure();
   if (!talk || !talks) return null;
+  if (figure !== "orb")
+    return (
+      <Animated.View
+        entering={FadeIn.duration(280)}
+        nativeID="talk-stage"
+        accessibilityLabel="Talk"
+        onLayout={(event) => setTall(event.nativeEvent.layout.height)}
+        className="absolute inset-0 z-10 bg-background px-5"
+      >
+        <View className="min-h-0 flex-1 justify-center pt-4">
+          <Figure
+            kind={figure}
+            place="stage"
+            narrow
+            tall={tall - 76}
+            talk={talk}
+            talks={talks}
+            working={working}
+            doing={doing}
+            stops={stops}
+            name={name}
+            aside={aside}
+            help={
+              <TalkHelp start={STARTS.has(figure) && figure !== "signal"} />
+            }
+          />
+        </View>
+        <View className="pt-3 pb-2">
+          <FigureActs figure={figure} talk={talk} talks={talks} />
+        </View>
+      </Animated.View>
+    );
   const quiet = talk.turn === "listening" || talk.turn === "hearing";
   const size = Math.round(
     aside

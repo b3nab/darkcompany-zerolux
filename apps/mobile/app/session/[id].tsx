@@ -8,7 +8,8 @@ import {
   TalkHelp,
   TalkStage,
 } from "@/components/talk-looks";
-import { useReadMark, useTalkLook } from "@/src/talk-look";
+import { setTalkLook, useReadMark, useTalkLook } from "@/src/talk-look";
+import type { TalkStop } from "@/components/talk-figure";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -70,7 +71,8 @@ import {
   useSessionEnd,
   useSessionEvents,
   useSessionTurns,
-  currentStep,
+  talkDoing,
+  talkStops,
   talkState,
   unheardOf,
   useTalk,
@@ -537,6 +539,22 @@ export function SessionView({
     (one) => one.kind === "text" || one.kind === "input",
   );
   const told = last?.kind === "text" ? unheardOf(last.text) : undefined;
+  const stops = talkStops(blocks).map((one) => ({
+    ...one,
+    // To where it is written: a scene steps aside for it.
+    go: () => {
+      setTalkLook("presence");
+      const index = rows.findIndex(
+        (row) => String(rowAt(row)) === one.key.split(".")[0],
+      );
+      if (index >= 0)
+        void list.current?.scrollToIndex({
+          index,
+          animated: true,
+          viewPosition: 0.3,
+        });
+    },
+  }));
   const decide = (approval: Approval) => (
     <ApprovalCard
       approval={approval}
@@ -732,7 +750,9 @@ export function SessionView({
                 {staged && talk ? (
                   <TalkStage
                     working={state === "working" || state === "asks"}
-                    doing={currentStep(blocks)}
+                    doing={talkDoing(blocks)}
+                    stops={stops}
+                    name={agent?.name ?? harnessLabels[session.harness]}
                     aside={
                       asked && access.mine ? (
                         decide(asked)
@@ -760,6 +780,9 @@ export function SessionView({
         overview={() => setAbout(true)}
         tabs={tabs}
         answer={() => blocks.findLast((block) => block.kind === "text")?.text}
+        doing={talkDoing(blocks)}
+        stops={stops}
+        talkName={agent?.name ?? harnessLabels[session.harness]}
         put={put}
       >
         {plan?.some((step) => step.status !== "done") ? (
@@ -847,6 +870,9 @@ function Composer({
   overview,
   tabs,
   answer,
+  doing,
+  stops,
+  talkName,
   put,
   children,
 }: {
@@ -861,6 +887,10 @@ function Composer({
   tabs: SessionTab[];
   /** The last thing its agent said. */
   answer: () => string | undefined;
+  /** For a talk: what it does now, what it did, and whom one talks with. */
+  doing?: string;
+  stops: TalkStop[];
+  talkName: string;
   /** A command put in the box from elsewhere. */
   put?: string;
   /** Where the record shown ends: what is sent now comes after. */
@@ -1290,7 +1320,12 @@ function Composer({
           <>
             {above}
             {talks && look === "presence" ? (
-              <PresenceDock working={stop.allowed} />
+              <PresenceDock
+                working={stop.allowed}
+                doing={doing}
+                stops={stops}
+                name={talkName}
+              />
             ) : null}
             {beside ? <TalkHelp /> : null}
           </>

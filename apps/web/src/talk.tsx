@@ -10,6 +10,7 @@ import {
   sessionAttention,
   talkOpen,
   talkState,
+  trackOf,
   TalksContext,
   useTalk,
   useTalks,
@@ -28,6 +29,8 @@ import { HarnessMark } from "@/components/profile";
 /** The workspace's talks, for every view of it. */
 export function TalksProvider({ children }: { children: ReactNode }) {
   const [talks] = useState(createTalks);
+  // Kept from its start, whatever it is drawn as.
+  if (talks) trackOf(talks);
   return <TalksContext value={talks}>{children}</TalksContext>;
 }
 

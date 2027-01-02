@@ -292,44 +292,63 @@ nav.innerHTML = groups
       `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`,
   )
   .join("");
-/** The ways it can look, side by side on the same conversation. */
-const looks: [string, string, string][] = [
+/** What a talk can be drawn as, and where: side by side on the same conversation. */
+const figures: [string, string, string][] = [
+  ["Sfera", "orb", "Quella che hai visto: la luce è una sfera viva."],
+  ["1 · Vetro", "glass", "La luce chiusa in una sfera di vetro."],
   [
-    "1 · Presenza",
-    "presence",
-    "La luce sopra il campo, le parole grandi. La conversazione resta sopra.",
+    "2 · Tabellone",
+    "board",
+    "Le palette delle stazioni: girano parola per parola, mentre la dice.",
   ],
   [
-    "2 · Scena",
-    "stage",
-    "La sessione si fa da parte. Ciò che non si può ascoltare compare sotto le parole.",
+    "3 · Parole",
+    "words",
+    "Nessun oggetto. Più la voce è forte, più la parola pesa. Il filo sotto vibra con chi parla.",
   ],
   [
-    "3 · Pagina",
-    "page",
-    "La luce accanto al campo. La risposta si accende mentre la dice.",
+    "4 · Binario",
+    "track",
+    "La tua voce su un binario, la sua sull'altro. Le fermate sono ciò che ha fatto: premile.",
   ],
   [
-    "4 · Compagna",
-    "companion",
-    "La luce libera, dove la metti. Ti segue in tutta l'app.",
+    "5 · Segnale",
+    "signal",
+    "Una lampada a punti: ogni stato è un disegno, e si capisce anche senza il colore.",
   ],
 ];
+const looks: [string, string][] = [
+  ["Presenza", "presence"],
+  ["Scena", "stage"],
+];
 const LOOK = "zerolux-talk-look";
-// `/design?look=presence#/w/…` opens on that proposal.
-const wanted = new URLSearchParams(location.search).get("look");
-if (wanted) localStorage.setItem(LOOK, wanted);
-const lookNow = () =>
-  looks.find(([, what]) => what === localStorage.getItem(LOOK))?.[1] ??
-  "presence";
+const FIGURE = "zerolux-talk-figure";
+// `/design?figure=board&look=stage#/w/…` opens on that proposal.
+const asked = new URLSearchParams(location.search);
+for (const [key, kept] of [
+  ["look", LOOK],
+  ["figure", FIGURE],
+] as const) {
+  const wanted = asked.get(key);
+  if (wanted) localStorage.setItem(kept, wanted);
+}
+const lookNow = () => localStorage.getItem(LOOK) ?? "presence";
+const figureNow = () =>
+  figures.find(([, what]) => what === localStorage.getItem(FIGURE))?.[1] ??
+  "orb";
 function drawLooks() {
   for (const b of document.querySelectorAll<HTMLElement>("[data-look]"))
     b.classList.toggle("on", b.dataset.look === lookNow());
+  for (const b of document.querySelectorAll<HTMLElement>("[data-figure]"))
+    b.classList.toggle("on", b.dataset.figure === figureNow());
   const said = document.querySelector(".talks small");
-  if (said) said.textContent = looks.find(([, what]) => what === lookNow())![2];
+  if (said)
+    said.textContent = figures.find(([, what]) => what === figureNow())![2];
 }
+// Made larger or smaller in the app itself, it is so here too.
+addEventListener("storage", drawLooks);
 $(".talks").innerHTML =
-  `<span>Proposta</span><div class="seg looks">${looks.map(([words, what]) => `<button data-look="${what}">${words}</button>`).join("")}</div><small></small><i></i><span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
+  `<span>Proposta</span><div class="seg looks">${figures.map(([words, what]) => `<button data-figure="${what}">${words}</button>`).join("")}</div><div class="seg looks">${looks.map(([words, what]) => `<button data-look="${what}">${words}</button>`).join("")}</div><i></i><small></small><i></i><span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
 const marks = { seen: "●", app: "◐", new: "○", no: "" };
 const says = {
   seen: "nell'app, provata con l'harness vero",
@@ -372,8 +391,9 @@ document.addEventListener("click", (event) => {
   const b = (event.target as HTMLElement).closest("button");
   if (!b) return;
   if (b.id === "again") return show(true);
-  if (b.dataset.look) {
-    localStorage.setItem(LOOK, b.dataset.look);
+  if (b.dataset.look || b.dataset.figure) {
+    if (b.dataset.look) localStorage.setItem(LOOK, b.dataset.look);
+    if (b.dataset.figure) localStorage.setItem(FIGURE, b.dataset.figure);
     $<HTMLIFrameElement>(".frame iframe").contentWindow?.dispatchEvent(
       new Event("talk-look"),
     );

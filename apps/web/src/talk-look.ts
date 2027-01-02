@@ -30,3 +30,38 @@ export function setTalkLook(next: TalkLook) {
   localStorage.setItem(KEY, next);
   dispatchEvent(new Event("talk-look"));
 }
+
+/** What a talk is drawn as, in either of its places. */
+export type TalkFigure =
+  | "orb"
+  | "glass"
+  | "board"
+  | "words"
+  | "track"
+  | "signal";
+const FIGURE = "zerolux-talk-figure";
+const FIGURES: TalkFigure[] = [
+  "orb",
+  "glass",
+  "board",
+  "words",
+  "track",
+  "signal",
+];
+const figure = (): TalkFigure => {
+  const kept = localStorage.getItem(FIGURE) as TalkFigure;
+  return FIGURES.includes(kept) ? kept : "orb";
+};
+export const useTalkFigure = () =>
+  useSyncExternalStore(
+    (listen) => {
+      addEventListener("storage", listen);
+      addEventListener("talk-look", listen);
+      return () => {
+        removeEventListener("storage", listen);
+        removeEventListener("talk-look", listen);
+      };
+    },
+    figure,
+    () => "orb" as const,
+  );

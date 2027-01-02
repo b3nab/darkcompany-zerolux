@@ -94,10 +94,25 @@ const read = (name: string) => {
     .trim();
   return lightOf(/^#[0-9a-f]{6}$/i.test(at) ? at : "#8a8f8c");
 };
+const dark = () => {
+  const at = getComputedStyle(document.documentElement)
+    .getPropertyValue("--color-background")
+    .trim();
+  return /^#[0-9a-f]{6}$/i.test(at) && parseInt(at.slice(3, 5), 16) < 110;
+};
+const plain = (name: string, or: string) => {
+  const at = getComputedStyle(document.documentElement)
+    .getPropertyValue(`--color-${name}`)
+    .trim();
+  return /^#[0-9a-f]{6}$/i.test(at) ? at : or;
+};
 const all = () => ({
   human: read("human"),
   agent: read("agent"),
   faint: OFF,
+  stop: plain("destructive", "#e5484d"),
+  /** The page is dark. */
+  dark: dark(),
 });
 
 /** The two lights of a talk in the theme in use: its person's and its session's. */

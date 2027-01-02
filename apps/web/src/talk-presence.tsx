@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { talkOpen, talkState } from "@zerolux/chat";
+import type { RefObject } from "react";
 import type { Talk, Talks } from "@zerolux/chat";
 import SignalOrb from "./bits/SignalOrb";
 import { useLights } from "./talk-light";
@@ -21,6 +22,39 @@ let seen: { at: DOMRect; when: number } | undefined;
 export const bornFrom = (at: Element) => {
   seen = { at: at.getBoundingClientRect(), when: performance.now() };
 };
+
+/** What takes the light's place comes from where it was last seen. */
+export function useBorn(box: RefObject<HTMLElement | null>, moves = true) {
+  useLayoutEffect(() => {
+    const at = box.current;
+    if (!at || !moves) return;
+    const here = at.getBoundingClientRect();
+    const from =
+      seen && performance.now() - seen.when < 900 ? seen.at : undefined;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!still && at.animate && here.width) {
+      const dx = from ? from.x + from.width / 2 - here.x - here.width / 2 : 0;
+      const dy = from
+        ? from.y + from.height / 2 - here.y - here.height / 2
+        : 12;
+      const scale = from ? from.width / here.width : 0.7;
+      at.animate(
+        [
+          {
+            transform: `translate(${dx}px, ${dy}px) scale(${scale})`,
+            opacity: from ? 1 : 0,
+          },
+          { transform: "none", opacity: 1 },
+        ],
+        { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    }
+    return () => {
+      const last = at.getBoundingClientRect();
+      if (last.width) seen = { at: last, when: performance.now() };
+    };
+  }, [box, moves]);
+}
 
 /** Whoever one talks with, there: its light is the person's while it hears, its own as it speaks. */
 export function Presence({
@@ -56,34 +90,7 @@ export function Presence({
         ? lights.human
         : lights.faint;
   const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const at = box.current!;
-    const here = at.getBoundingClientRect();
-    const from =
-      seen && performance.now() - seen.when < 900 ? seen.at : undefined;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!still && at.animate && here.width) {
-      const dx = from ? from.x + from.width / 2 - here.x - here.width / 2 : 0;
-      const dy = from
-        ? from.y + from.height / 2 - here.y - here.height / 2
-        : 12;
-      const scale = from ? from.width / here.width : 0.7;
-      at.animate(
-        [
-          {
-            transform: `translate(${dx}px, ${dy}px) scale(${scale})`,
-            opacity: from ? 1 : 0,
-          },
-          { transform: "none", opacity: 1 },
-        ],
-        { duration: 560, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-      );
-    }
-    return () => {
-      const last = at.getBoundingClientRect();
-      if (last.width) seen = { at: last, when: performance.now() };
-    };
-  }, []);
+  useBorn(box);
   return (
     <div
       ref={box}

@@ -77,8 +77,9 @@ import {
   useUnrecordedInputs,
   useSessionEvents,
   useSessionTurns,
-  currentStep,
   talkState,
+  talkDoing,
+  talkStops,
   unheardOf,
   useTalk,
   useSessionFiles,
@@ -209,7 +210,8 @@ import {
   TalkStage,
 } from "./talk-looks";
 import type { Waits } from "./talk-looks";
-import { useTalkLook } from "./talk-look";
+import { setTalkLook, useTalkLook } from "./talk-look";
+import type { TalkStop } from "./talk-figures";
 import { useReadMark } from "./read-mark";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
@@ -556,6 +558,26 @@ export function SessionView({
   // Its record as it is drawn: made again only when the record changes, not at every word
   // the session streams.
   const blocks = useMemo(() => sessionBlocks(events), [events]);
+  const talkName = agent?.name ?? harnessLabels[session.harness];
+  const stops = useMemo(
+    () =>
+      talkStops(blocks).map((one) => ({
+        ...one,
+        // To where it is written: a scene steps aside for it.
+        go: () => {
+          setTalkLook("presence");
+          setTimeout(
+            () =>
+              document
+                .querySelector(`[data-at="${one.key.split(".")[0]}"]`)
+                ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+            60,
+          );
+        },
+      })),
+    [blocks],
+  );
+  const doingNow = talkDoing(blocks);
   const { turns, plan } = useSessionTurns(
     session.id,
     { events, more, anew },
@@ -1610,7 +1632,9 @@ export function SessionView({
                 {staged && talking && (
                   <TalkStage
                     working={working}
-                    doing={currentStep(blocks)}
+                    doing={doingNow}
+                    stops={stops}
+                    name={talkName}
                     waits={waits}
                     aside={unheard(
                       blocks,
@@ -1643,6 +1667,9 @@ export function SessionView({
                     earlier={more ? earlier : undefined}
                     session={session}
                     waits={waits}
+                    doing={doingNow}
+                    stops={stops}
+                    talkName={talkName}
                     name={name}
                     owner={access.write}
                     working={working}
@@ -1777,6 +1804,9 @@ function SessionInput({
   earlier,
   session,
   waits,
+  doing,
+  stops,
+  talkName,
   name,
   owner,
   working,
@@ -1807,6 +1837,11 @@ function SessionInput({
   session: ChatSession;
   /** Another session that waits for its person, said where they talk. */
   waits?: Waits;
+  /** What it does now, and what it did while one talked with it. */
+  doing?: string;
+  stops: TalkStop[];
+  /** Whom one talks with, in a word or two. */
+  talkName: string;
   name: string;
   owner: boolean;
   working: boolean;
@@ -2092,7 +2127,13 @@ function SessionInput({
         <>
           {children}
           {talks && look === "presence" && (
-            <PresenceDock working={working} waits={waits} />
+            <PresenceDock
+              working={working}
+              waits={waits}
+              doing={doing}
+              stops={stops}
+              name={talkName}
+            />
           )}
           {talks && look === "page" && <TalkHelp waits={waits} />}
           {suggestions.length > 0 && (

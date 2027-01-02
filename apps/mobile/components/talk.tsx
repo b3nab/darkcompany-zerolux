@@ -4,7 +4,13 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { useCSSVariable } from "uniwind";
-import { TalksContext, talkState, useTalk, useTalks } from "@zerolux/chat";
+import {
+  TalksContext,
+  talkState,
+  trackOf,
+  useTalk,
+  useTalks,
+} from "@zerolux/chat";
 import type { Talk } from "@zerolux/chat";
 import { HarnessMark } from "@/components/harness-mark";
 import { ActorMark } from "@/components/member";
@@ -19,6 +25,8 @@ import { useOpenSession } from "@/src/kernel";
 /** The workspace's talks, for every screen of it. */
 export function TalksProvider({ children }: { children: ReactNode }) {
   const [talks] = useState(createTalks);
+  // Kept from its start, whatever it is drawn as.
+  if (talks) trackOf(talks);
   return (
     <TalksContext value={talks}>
       {children}
