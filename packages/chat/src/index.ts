@@ -18,6 +18,7 @@ export * from "./voice-talk";
 export * from "./voice-request";
 export * from "./voice-line";
 export * from "./voice-line-react";
+export * from "./talk";
 export * from "./workspace";
 export * from "./dates";
 export * from "./presence";
