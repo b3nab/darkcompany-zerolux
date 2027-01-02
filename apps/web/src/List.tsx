@@ -1,4 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
+import { TalkMark } from "./talk";
 import { Coming } from "@/components/coming";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import {
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import {
+  useTalk,
   agentMembers,
   chatPreview,
   consoleRows,
@@ -191,6 +193,7 @@ export function List({
   /** Opens a page beside the one shown. */
   beside: (path: string) => void;
 }) {
+  const talkWith = useTalk()?.session;
   const { me } = useMe(actors);
   const narrow = !useMedia(MD);
   const kept = view.use();
@@ -296,6 +299,7 @@ export function List({
         title,
         strong,
         one.state,
+        talkWith === session.id,
         about,
         asks,
         one.started,
@@ -334,7 +338,12 @@ export function List({
       session,
       state: one.state,
       strong,
-      end: one.state !== "idle" && <Mark state={one.state} />,
+      end: (talkWith === session.id || one.state !== "idle") && (
+        <span className="flex items-center gap-1.5">
+          <TalkMark session={session.id} />
+          {one.state !== "idle" && <Mark state={one.state} />}
+        </span>
+      ),
       about,
       folder: session.workspace,
       started,

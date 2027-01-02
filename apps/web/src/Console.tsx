@@ -77,6 +77,7 @@ import {
   useUnrecordedInputs,
   useSessionEvents,
   useSessionTurns,
+  useTalk,
   useSessionFiles,
   useQueue,
   useOwnRunning,
@@ -192,6 +193,7 @@ import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
 import { useInUse, useInTab } from "./strip";
+import { TalkButton, TalkRow, useReadMark, useTalkKeys } from "./talk";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -505,6 +507,9 @@ export function SessionView({
   const voice = useVoice();
   // The agent's words, heard in its voice or the standard one.
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
+  useReadMark(session.id, () =>
+    document.querySelector(`[data-session-pane="${session.id}"]`),
+  );
   // The new title while renaming.
   const [title, setTitle] = useState<string>();
   async function rename(event: React.FormEvent) {
@@ -1780,6 +1785,10 @@ function SessionInput({
   const box = useRef<HTMLTextAreaElement>(null);
   // What you type anywhere in the session lands in its box, as in a chat. A session that
   // stopped starts again by itself with what is written to it.
+  const talk = useTalk();
+  const inUse = useRef(true);
+  inUse.current = useInUse();
+  useTalkKeys(session.id, () => inUse.current);
   useTypeInto(box, session.id, owner);
   const { picked, add, remove, error: imagesError } = attachments;
   const picker = useRef<HTMLInputElement>(null);
@@ -2147,6 +2156,11 @@ function SessionInput({
         </>
       }
       error={imagesError || refused}
+      talk={{
+        on: talk?.session === session.id,
+        start: owner && <TalkButton session={session.id} />,
+        row: <TalkRow />,
+      }}
       send={() => void submit("queue")}
       // Into a turn or in place of it: there is none while only their command runs.
       later={
@@ -2305,7 +2319,9 @@ export function ContextMeter({
           strokeDasharray={`${Math.min(1, share) * 100} 100`}
         />
       </svg>
-      <span className="max-sm:hidden">{contextPercent(share)}%</span>
+      <span className="max-sm:hidden @max-[27rem]/box:hidden">
+        {contextPercent(share)}%
+      </span>
     </span>
   );
   return compact ? (

@@ -50,6 +50,7 @@ import {
   useAuthentication,
 } from "./auth";
 import { VoiceLineProvider } from "./voice-line";
+import { TalksProvider } from "@/components/talk";
 import { kernelAddresses, movedTo, reachedAt } from "./kept";
 
 /** A workspace opens at its start, whatever screens the one before had open. */
@@ -331,7 +332,7 @@ const WorkspaceSession = memo(function WorkspaceSession({
         workspace={enabled ? workspace?.workspace.id : undefined}
         person={enabled ? (auth?.member?.actor_id ?? undefined) : undefined}
       >
-        {children}
+        <TalksProvider>{children}</TalksProvider>
       </VoiceLineProvider>
     </SessionContext>
   );

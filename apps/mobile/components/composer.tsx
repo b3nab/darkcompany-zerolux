@@ -111,6 +111,7 @@ export function Composer({
   middle,
   trailing,
   voice,
+  talk,
   action,
   onAction,
   onHold,
@@ -132,6 +133,8 @@ export function Composer({
   /** Before the microphone: how full the session's context is. */
   trailing?: ReactNode;
   voice: ComposerVoice;
+  /** Talking with its session: how it starts, and its row while it goes on, over the words. */
+  talk?: { on: boolean; start: ReactNode; row: ReactNode };
   action: ComposerAction;
   onAction: (action: ComposerAction) => void;
   /** Holding the filled button, where it offers more. */
@@ -284,6 +287,7 @@ export function Composer({
             elevation: 2,
           }}
         >
+          {talk?.on ? talk.row : null}
           {chips.length && !recording && !busy ? (
             <LegendList
               data={chips}
@@ -405,7 +409,9 @@ export function Composer({
             )}
             <View className="flex-1" />
             {recording ? null : trailing}
-            {voice.dictation ? (
+            {/* One microphone at a time: while one talks here, it is the talk's. */}
+            {recording || busy ? null : talk?.start}
+            {voice.dictation && !talk?.on ? (
               <HoldButton
                 label="Dictate"
                 disabled={busy}

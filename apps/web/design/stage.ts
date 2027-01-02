@@ -13,7 +13,28 @@ const state = {
     scenario: "full",
   }),
 } as Record<string, string>;
+/** What can be had happen in a talk, by hand. */
+const talks: [string, string][] = [
+  ["Parla", "speak"],
+  ["Interrompila", "interrupt"],
+  ["Lavora a lungo", "long"],
+  ["Chiede un permesso", "permission"],
+  ["Un'altra sessione ti aspetta", "other"],
+  ["Microfono chiuso", "mute"],
+  ["Solo scritto", "silent"],
+  ["Connessione persa", "lost"],
+  ["Microfono non permesso", "blocked"],
+  ["Prima volta, prepara la voce", "preparing"],
+];
 const groups: [string, [string, string, string?][]][] = [
+  [
+    "Parlare con una sessione",
+    [
+      ["Premi Talk, e ascolta", "/w/hq/console/landing"],
+      ["Con un agente, mentre lavora", "/w/hq/console/models"],
+      ["Una sessione già al lavoro", "/w/hq/console/drag"],
+    ],
+  ],
   [
     "Fuori dalla finestra, sul Mac",
     [
@@ -211,6 +232,7 @@ function show(clean = false) {
   const table = document.querySelector<HTMLElement>("#functions")!;
   table.hidden = state.path !== "functions";
   const desk = state.path!.startsWith("desk:");
+  $(".talks").hidden = !groups[0]![1].some(([, path]) => path === state.path);
   if (desk) state.size = "mac";
   $(".frame").hidden = state.path === "functions" || desk;
   $("#desk").hidden = !desk;
@@ -269,6 +291,8 @@ nav.innerHTML = groups
       `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`,
   )
   .join("");
+$(".talks").innerHTML =
+  `<span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
 const marks = { seen: "●", app: "◐", new: "○", no: "" };
 const says = {
   seen: "nell'app, provata con l'harness vero",
@@ -311,6 +335,13 @@ document.addEventListener("click", (event) => {
   const b = (event.target as HTMLElement).closest("button");
   if (!b) return;
   if (b.id === "again") return show(true);
+  if (b.dataset.talk) {
+    const page = $<HTMLIFrameElement>(".frame iframe").contentWindow as
+      | (Window & { designTalk?: (what: string) => void })
+      | null;
+    page?.designTalk?.(b.dataset.talk);
+    return;
+  }
   if (b.id === "steps") {
     nav.hidden = !nav.hidden;
     return;

@@ -30,6 +30,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import {
+  useTalk,
   authorColor,
   agentBox,
   folderName,
@@ -90,6 +91,7 @@ import {
 } from "./connection-status";
 import { Meetings } from "./Meetings";
 import { VoiceLineProvider } from "./voice-line";
+import { TalkAway, TalksProvider } from "./talk";
 import { VoiceControls } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
@@ -190,7 +192,9 @@ export function App(props: AppProps = {}) {
   const [reads, setReads] = useState(false);
   return (
     <ChatHost enabled={reads}>
-      <Window {...props} read={setReads} />
+      <TalksProvider>
+        <Window {...props} read={setReads} />
+      </TalksProvider>
     </ChatHost>
   );
 }
@@ -514,6 +518,7 @@ function Window({
   );
   const places = usePlaces(ready);
   const live = useMeetings(ready && meetings).meetings;
+  const talking = useTalk()?.session;
   const label = useMemo(
     () =>
       tabLabels({
@@ -523,9 +528,10 @@ function Window({
         natives: natives.sessions,
         places,
         meetings: live,
+        talking,
         perform,
       }),
-    [index, actors, me, natives.sessions, places, live, perform],
+    [index, actors, me, natives.sessions, places, live, talking, perform],
   );
   useEffect(() => {
     reportSections(places.map(({ to, label }) => ({ path: to, label })));
@@ -1263,6 +1269,15 @@ function Window({
                           ref={setVoiceSlot}
                           data-voice-slot
                           className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
+                        />
+                        <TalkAway
+                          chat={chat}
+                          actors={actors}
+                          shown={[
+                            consoleId,
+                            ...fronts.map((path) => idAt("/console/:id", path)),
+                          ]}
+                          slot={voiceSlot}
                         />
                         <BottomBar kernel={kernel} />
                       </div>

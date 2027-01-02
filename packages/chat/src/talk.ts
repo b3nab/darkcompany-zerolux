@@ -97,5 +97,9 @@ export function talkState(talk: Talk): string {
   }
   if (talk.muted) return "Muted";
   if (talk.resting) return "Microphone off while it works";
+  if (talk.asks)
+    return talk.asks === "permission"
+      ? "Say allow, or deny"
+      : "Say your answer";
   return "Listening";
 }

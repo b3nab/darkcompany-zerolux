@@ -397,6 +397,29 @@
       #pill[hidden] {
         display: none;
       }
+      .talks {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        padding: 0 12px 8px 260px;
+        font-size: 13px;
+      }
+      .talks[hidden] {
+        display: none;
+      }
+      .talks span {
+        padding-right: 8px;
+        opacity: 0.6;
+      }
+      .talks button {
+        padding: 5px 10px;
+        border-radius: 7px;
+        background: color-mix(in srgb, currentColor 8%, transparent);
+      }
+      .talks button:hover {
+        background: color-mix(in srgb, currentColor 14%, transparent);
+      }
       .states {
         position: absolute;
         z-index: 8;
@@ -444,6 +467,7 @@
       <button id="again">Ricomincia da capo</button>
       <button id="steps">Percorsi</button>
     </header>
+    <div class="talks" hidden></div>
     <main>
       <nav></nav>
       <article id="functions" hidden></article>

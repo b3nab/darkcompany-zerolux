@@ -1,4 +1,6 @@
 import { Keyboard } from "react-native";
+import { TalkStart } from "@/components/talk";
+import { useTalks } from "@zerolux/chat";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -105,10 +107,18 @@ export function WorkBox({
     },
     url,
   );
-  const send = async () => {
+  const talks = useTalks();
+  /** With `aloud`, one talks with the session as it starts: what is written goes first. */
+  const send = async (aloud?: boolean) => {
     const text = draft.trim();
     const sent = attached.photos;
-    if (busy || (!text && !sent.length)) return;
+    const empty = !text && !sent.length;
+    if (busy || (empty && !aloud)) return;
+    // Nothing is asked of it yet: its agent's main session is the one to talk with.
+    if (empty && agent?.main_session_id) {
+      talks?.start(agent.main_session_id);
+      return router.push(`/session/${agent.main_session_id}`);
+    }
     const refused = inputImagesError(
       sent.map((photo) => ({ type: photo.type ?? "" })),
     );
@@ -142,7 +152,9 @@ export function WorkBox({
         ...(elsewhere ? { host: elsewhere.id } : {}),
       } as Parameters<typeof chat.createSession>[0]);
       gone();
-      void chat.input(session.id, text, "queue", images, 0).catch(() => {});
+      if (!empty)
+        void chat.input(session.id, text, "queue", images, 0).catch(() => {});
+      if (aloud) talks?.start(session.id);
       router.push(`/session/${session.id}`);
     } catch (e) {
       // The words stay in the box.
@@ -222,6 +234,14 @@ export function WorkBox({
             )}
           </>
         }
+        talk={{
+          on: false,
+          start:
+            talks && (folder || agent?.main_session_id) ? (
+              <TalkStart start={() => void send(true)} />
+            ) : null,
+          row: null,
+        }}
         voice={{
           issue: voice.issue,
           dictating: voice.dictating,

@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { CheckIcon, ChevronDownIcon } from "lucide-react-native";
+import { CheckIcon } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { Switch } from "@/components/switch";
@@ -59,10 +59,6 @@ function Chip({
   loud?: boolean;
   onPress: () => void;
 }) {
-  const [muted, attention] = useCSSVariable([
-    "--color-muted-foreground",
-    "--color-attention",
-  ]).map(String);
   return (
     <Pressable
       accessibilityRole="button"
@@ -89,11 +85,6 @@ function Chip({
           {note}
         </Text>
       ) : null}
-      <ChevronDownIcon
-        color={loud ? attention : muted}
-        size={14}
-        strokeWidth={2}
-      />
     </Pressable>
   );
 }

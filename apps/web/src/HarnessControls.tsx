@@ -85,7 +85,9 @@ export function ModelChip({
           {model?.label ?? values.model ?? "Model"}
         </span>
         {values.effort && (
-          <span className="shrink-0 max-sm:hidden">{values.effort}</span>
+          <span className="shrink-0 max-sm:hidden @max-[27rem]/box:hidden">
+            {values.effort}
+          </span>
         )}
         {/* Only what is out of the ordinary. */}
         {near.map(({ key, value }) =>

@@ -145,6 +145,7 @@ export function Composer({
   later,
   interrupt,
   voice,
+  talk,
 }: {
   /** Names the box for screen readers. */
   label: string;
@@ -190,6 +191,8 @@ export function Composer({
   interrupt?: () => void;
   /** Whether dictation is in words here, and where its recordings wait. */
   voice: Omit<VoiceTargets, "write">;
+  /** Talking with its session: how it starts, and its row while it goes on, over the text. */
+  talk?: { on: boolean; start: ReactNode; row: ReactNode };
 }) {
   const recorder = useRecorder();
   const own = useRef<HTMLTextAreaElement>(null);
@@ -288,7 +291,7 @@ export function Composer({
     setHeld(false);
     setSlide(0);
   };
-  const talk: ComponentProps<"button"> = {
+  const press: ComponentProps<"button"> = {
     onPointerDown: (event) => {
       event.currentTarget.setPointerCapture(event.pointerId);
       // A press that ends a recording is not held.
@@ -408,7 +411,8 @@ export function Composer({
             onDismiss={() => field.current?.focus()}
           />
         )}
-        <div className="relative flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70">
+        <div className="@container/box relative flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70">
+          {talk?.on && talk.row}
           {chips && !speech.dictating && !binned && (
             <div className="flex flex-wrap gap-2 px-3 pt-3">{chips}</div>
           )}
@@ -442,6 +446,7 @@ export function Composer({
           ) : (
             <textarea
               {...textarea}
+              data-composer=""
               ref={field}
               aria-label={label}
               rows={1}
@@ -460,7 +465,10 @@ export function Composer({
             <button
               type="button"
               onClick={takeHint}
-              className="absolute top-2.5 right-3 rounded-sm px-1.5 py-0.5 text-[12px] text-faint ring-1 ring-border hover:text-foreground"
+              className={cn(
+                "absolute right-3 rounded-sm px-1.5 py-0.5 text-[12px] text-faint ring-1 ring-border hover:text-foreground",
+                talk?.on ? "top-13.5" : "top-2.5",
+              )}
             >
               <span className="pointer-coarse:hidden">{hint}</span>
               <span className="hidden pointer-coarse:inline">Use</span>
@@ -529,7 +537,9 @@ export function Composer({
             )}
             <span className="flex-1" />
             {!speech.dictating && meter}
-            {canDictate && (
+            {/* One microphone at a time: while one talks here, it is the talk's. */}
+            {!speech.dictating && !speech.transcribing && talk?.start}
+            {canDictate && !talk?.on && (
               <Button
                 type="button"
                 variant="ghost"
@@ -538,7 +548,7 @@ export function Composer({
                 title="Dictate"
                 aria-pressed={speech.dictating}
                 disabled={busy || speech.transcribing}
-                {...talk}
+                {...press}
                 style={lifted?.style}
                 className={cn(
                   "transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] aria-pressed:bg-destructive/12 aria-pressed:text-destructive",

@@ -30,6 +30,10 @@ export async function build() {
               'export function useTrafficLightsInset() {\n  if (window.name.includes(":mac")) return true;',
             ),
           }));
+          b.onLoad({ filter: /src\/talk-engine\.ts$/ }, () => ({
+            loader: "ts",
+            contents: 'export { createTalks } from "../design/talk";',
+          }));
           b.onResolve({ filter: /^livekit-client$/ }, () => ({
             path: `${import.meta.dir}/livekit.ts`,
           }));
@@ -54,6 +58,9 @@ export async function build() {
         `globalThis.__zeroluxModule("ui/native/${name}.js", function (module, exports, require) {\n${await Bun.file(file).text()}\n});\n`,
       );
     }
+  await $`mkdir -p ${out}/talk && cp ${import.meta.dir}/talk/*.m4a ${out}/talk/`
+    .nothrow()
+    .quiet();
   await Bun.write(
     `${out}/design-screen.png`,
     Bun.file(`${import.meta.dir}/screen.png`),

@@ -263,3 +263,8 @@
 [data-streamdown="table-row"] {
   border-color: var(--color-border) !important;
 }
+
+/* The sentence of a session's words being read aloud in a talk. */
+::highlight(read) {
+  background-color: color-mix(in oklab, var(--color-agent) 20%, transparent);
+}

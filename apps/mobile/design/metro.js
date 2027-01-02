@@ -25,6 +25,7 @@ const files = {
   "components/action-menu.tsx": here("action-menu.tsx"),
   "components/date-input.tsx": here("date-input.tsx"),
   "components/page-sheet.tsx": here("page-sheet.tsx"),
+  "src/talk-engine.ts": here("talk-engine.ts"),
 };
 module.exports = (config) => {
   const before = config.resolver.resolveRequest;

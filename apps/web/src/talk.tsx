@@ -11,18 +11,23 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import {
+  sessionAttention,
   talkOpen,
   talkState,
   TalksContext,
   useTalk,
   useTalks,
 } from "@zerolux/chat";
-import type { Talk, Talks } from "@zerolux/chat";
+import type { Chat, Talk, Talks } from "@zerolux/chat";
+import type { Actor } from "./api";
+import { createPortal } from "react-dom";
 import { openMicrophoneSettings, desktopConnection } from "./desktop";
 import { createTalks } from "./talk-engine";
 import { useReducedMotion } from "./motion";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { ActorMark } from "@/components/presence";
+import { HarnessMark } from "@/components/profile";
 
 /** The workspace's talks, for every view of it. */
 export function TalksProvider({ children }: { children: ReactNode }) {
@@ -31,7 +36,7 @@ export function TalksProvider({ children }: { children: ReactNode }) {
 }
 
 /** How many bars show a voice, and how often one more comes in. */
-const BARS = 44;
+const BARS = 180;
 const EVERY = 70;
 
 /** The person's voice as it is heard, across the row: what they see that it hears them by. */
@@ -56,12 +61,12 @@ function Voice({ level }: { level: () => number }) {
     <span
       ref={box}
       aria-hidden
-      className="flex h-5 min-w-0 flex-1 items-center gap-[3px] overflow-hidden"
+      className="flex h-5 min-w-0 flex-1 items-center justify-end gap-[3px] overflow-hidden"
     >
       {Array.from({ length: BARS }, (_, i) => (
         <i
           key={i}
-          className="h-full w-[3px] max-w-[3px] min-w-[2px] flex-1 origin-center rounded-full bg-human"
+          className="h-full w-[3px] shrink-0 origin-center rounded-full bg-human"
         />
       ))}
     </span>
@@ -114,11 +119,14 @@ function Now({
   talk,
   level,
   works,
+  keys,
 }: {
   talk: Talk;
   level: () => number;
-  /** How long the session has been at work, in words. */
-  works?: string;
+  /** Space talks here. */
+  keys?: boolean;
+  /** Its session works, out of sight. */
+  works?: boolean;
 }) {
   if (talk.turn === "hearing" && talkOpen(talk)) return <Voice level={level} />;
   const words =
@@ -126,15 +134,7 @@ function Now({
       ? talk.words
       : undefined;
   const open = talkOpen(talk);
-  const beside = talk.error
-    ? undefined
-    : talk.asks && open
-      ? talk.asks === "permission"
-        ? "say allow, or deny"
-        : "say your answer"
-      : works && !words
-        ? `working for ${works}`
-        : undefined;
+  const asks = talk.asks && open;
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2 text-[13.5px]">
       {words ? (
@@ -156,27 +156,23 @@ function Now({
               "truncate",
               talk.error
                 ? "text-destructive"
-                : open
-                  ? "text-foreground"
-                  : "text-muted-foreground",
+                : asks
+                  ? "text-attention"
+                  : open
+                    ? "text-foreground"
+                    : "text-muted-foreground",
             )}
           >
             {talkState(talk)}
           </span>
-          {beside && (
-            <span
-              className={cn(
-                "min-w-0 truncate",
-                talk.asks ? "text-attention" : "text-faint",
-              )}
-            >
-              {beside}
-            </span>
+          {works && !talk.error && !asks && !talk.resting && (
+            <span className="text-faint">working</span>
           )}
-          {(talk.muted || talk.resting) && !talk.error && (
+          {keys && (talk.muted || talk.resting) && !talk.error && (
             <span className="flex shrink-0 items-center gap-1.5 text-faint @max-md:hidden">
+              {talk.muted && "hold"}
               <Kbd>Space</Kbd>
-              {talk.muted ? "held talks" : "talks"}
+              to talk
             </span>
           )}
           {talk.error?.blocked && desktopConnection() && (
@@ -198,8 +194,20 @@ function Now({
 /** Each thing one does with a talk: its own microphone, the session's voice, and its end. */
 function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
   const closed = talk.muted || talk.resting;
+  // Before it hears and speaks there is nothing to close.
+  const ready = !talk.error && talk.turn !== "opening" && talk.turn !== "lost";
   return (
     <span className="flex shrink-0 items-center gap-0.5">
+      {talk.error && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => talks.start(talk.session)}
+        >
+          Try again
+        </Button>
+      )}
       {talk.turn === "speaking" && (
         <Button
           type="button"
@@ -212,34 +220,40 @@ function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
           <SkipForwardIcon />
         </Button>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={closed ? "Unmute" : "Mute"}
-        title={closed ? "Unmute" : "Mute"}
-        aria-pressed={closed}
-        onClick={() => talks.mute(!closed)}
-        className={cn(
-          talk.muted &&
-            "bg-destructive/12 text-destructive hover:bg-destructive/18 hover:text-destructive",
-          talk.resting && !talk.muted && "text-faint",
-        )}
-      >
-        {closed ? <MicOffIcon /> : <MicIcon />}
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label={talk.silent ? "Read answers aloud" : "Only write answers"}
-        title={talk.silent ? "Read answers aloud" : "Only write answers"}
-        aria-pressed={talk.silent}
-        onClick={() => talks.silence(!talk.silent)}
-        className="aria-pressed:bg-foreground/8 aria-pressed:text-foreground"
-      >
-        {talk.silent ? <VolumeXIcon /> : <Volume2Icon />}
-      </Button>
+      {ready && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={closed ? "Unmute" : "Mute"}
+            title={closed ? "Unmute" : "Mute"}
+            aria-pressed={closed}
+            onClick={() => talks.mute(!closed)}
+            className={cn(
+              talk.muted &&
+                "bg-destructive/12 text-destructive hover:bg-destructive/18 hover:text-destructive",
+              talk.resting && !talk.muted && "text-faint",
+            )}
+          >
+            {closed ? <MicOffIcon /> : <MicIcon />}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={
+              talk.silent ? "Read answers aloud" : "Only write answers"
+            }
+            title={talk.silent ? "Read answers aloud" : "Only write answers"}
+            aria-pressed={talk.silent}
+            onClick={() => talks.silence(!talk.silent)}
+            className="aria-pressed:bg-foreground/8 aria-pressed:text-foreground"
+          >
+            {talk.silent ? <VolumeXIcon /> : <Volume2Icon />}
+          </Button>
+        </>
+      )}
       <Button
         type="button"
         variant="ghost"
@@ -259,7 +273,7 @@ function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
  * A talk in the box of its session, over the words one writes: what is heard, what is said and
  * what can be done with it. The conversation above stays where it is.
  */
-export function TalkRow({ works }: { works?: string }) {
+export function TalkRow() {
   const talk = useTalk();
   const talks = useTalks();
   if (!talk || !talks) return null;
@@ -273,10 +287,11 @@ export function TalkRow({ works }: { works?: string }) {
       className="@container flex h-11 animate-in items-center gap-2.5 border-b border-border pr-1.5 pl-3 duration-200 fade-in"
     >
       <Sign talk={talk} level={talks.level} />
-      <Now talk={talk} level={talks.level} works={works} />
+      <Now talk={talk} level={talks.level} keys />
       <Acts talk={talk} talks={talks} />
+      {/* Not each turn: a screen reader would speak over both. */}
       <span role="status" className="sr-only">
-        {talkState(talk)}
+        {talkOpen(talk) && !talk.asks ? "" : talkState(talk)}
       </span>
     </div>
   );
@@ -293,7 +308,7 @@ export function TalkLine({
   mark: ReactNode;
   title: string;
   to: string;
-  works?: string;
+  works?: boolean;
   /** Another session that waits for its person. */
   waits?: { title: string; to: string };
 }) {
@@ -332,23 +347,98 @@ export function TalkLine({
   );
 }
 
+/** The talk on the window's own line, `slot`, while its session is on neither side. */
+export function TalkAway({
+  chat,
+  actors,
+  shown,
+  slot,
+}: {
+  chat: Chat;
+  actors: Actor[];
+  /** The sessions on the screen. */
+  shown: (string | undefined)[];
+  slot?: HTMLElement | null;
+}) {
+  const talk = useTalk();
+  const session = chat.sessions.find((one) => one.id === talk?.session);
+  const waits = chat.sessions.find((one) => one.id === talk?.waits);
+  if (!talk || !session || !slot || shown.includes(session.id)) return null;
+  const agent = actors.find((one) => one.id === session.actor_id);
+  return createPortal(
+    <TalkLine
+      mark={
+        agent ? (
+          <ActorMark
+            kind="agent"
+            name={agent.name}
+            className="size-5 rounded-md text-[10px]"
+          />
+        ) : (
+          <HarnessMark harness={session.harness} className="size-4.5" />
+        )
+      }
+      title={session.title || "Session"}
+      to={`/console/${session.id}`}
+      works={sessionAttention(session, chat.approvals) === "working"}
+      waits={waits && { title: waits.title, to: `/console/${waits.id}` }}
+    />,
+    slot,
+  );
+}
+
+/** Beside a session's name wherever it is listed: one talks with it. */
+export function TalkMark({ session }: { session: string }) {
+  const talk = useTalk();
+  if (talk?.session !== session) return null;
+  return (
+    <AudioLinesIcon
+      role="img"
+      aria-label="Talking"
+      className={cn(
+        "size-3.5 shrink-0",
+        talkOpen(talk) ? "text-human" : "text-faint",
+      )}
+    />
+  );
+}
+
+/** Starts talking, where one would write. */
+export function TalkStart({
+  start,
+  label = "Talk",
+  disabled,
+}: {
+  start: () => void;
+  label?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      data-talk-start
+      disabled={disabled}
+      onClick={start}
+    >
+      <AudioLinesIcon />
+    </Button>
+  );
+}
+
 /** Starts talking with a session, or brings here the talk under way with another. */
 export function TalkButton({ session }: { session: string }) {
   const talks = useTalks();
   const talk = useTalk();
   if (!talks || talk?.session === session) return null;
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label={talk ? "Talk here" : "Talk"}
-      title={talk ? "Talk here instead" : "Talk"}
-      data-talk-start
-      onClick={() => talks.start(session)}
-    >
-      <AudioLinesIcon />
-    </Button>
+    <TalkStart
+      label={talk ? "Talk here" : "Talk"}
+      start={() => talks.start(session)}
+    />
   );
 }
 
@@ -450,7 +540,17 @@ export function useReadMark(session: string, pane: () => Element | null) {
 function rangeOf(root: Element, words: string) {
   const nodes: [Text, number][] = [];
   let all = "";
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  // In the conversation alone: the talk's own row has them too.
+  const walk = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    (node) =>
+      node instanceof Element
+        ? node.matches("[data-talk]")
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP
+        : NodeFilter.FILTER_ACCEPT,
+  );
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     nodes.push([node as Text, all.length]);
     all += node.nodeValue;

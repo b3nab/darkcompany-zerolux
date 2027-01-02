@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { TalkMark } from "./talk";
 import {
   BlocksIcon,
   BotIcon,
@@ -39,6 +40,7 @@ export function tabLabels({
   natives,
   places,
   meetings,
+  talking,
   perform,
 }: {
   chat: Chat;
@@ -47,6 +49,8 @@ export function tabLabels({
   natives: DiscoveredSession[];
   places: PlaceAt[];
   meetings: Meeting[];
+  /** The session one talks with. */
+  talking?: string;
   perform: Perform;
 }): (path: string) => TabLabel {
   const actor = (id?: string | null) => actors.find((a) => a.id === id);
@@ -91,7 +95,13 @@ export function tabLabels({
       return {
         title,
         mark: own,
-        state: state !== "idle" && <Mark state={state} />,
+        // One light at a time: a tab has room for one.
+        state:
+          talking === session.id ? (
+            <TalkMark session={session.id} />
+          ) : (
+            state !== "idle" && <Mark state={state} />
+          ),
         peek: (
           <Peek
             chat={chat}

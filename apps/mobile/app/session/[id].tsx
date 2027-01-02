@@ -1,4 +1,5 @@
 import { useScreenReader } from "@/src/screen-reader";
+import { TalkButton, TalkRow } from "@/components/talk";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -60,6 +61,7 @@ import {
   useSessionEnd,
   useSessionEvents,
   useSessionTurns,
+  useTalk,
   useLatestSession,
   useSessionFiles,
   useProduced,
@@ -1209,6 +1211,7 @@ function Composer({
       ) : null}
     </>
   );
+  const talk = useTalk();
   if (!access.write)
     return (
       <View
@@ -1239,7 +1242,10 @@ function Composer({
           placeholder: open
             ? stop.allowed
               ? `Queue for ${name}`
-              : `Write to ${name}, or / for commands`
+              : // A long name takes the line: what else one can write would be cut.
+                name.length > 16
+                ? `Write to ${name}`
+                : `Write to ${name}, or / for commands`
             : undefined,
         }}
         add={{
@@ -1314,6 +1320,11 @@ function Composer({
           release: voice.release,
           finish: () => void voice.finish(),
           discard: voice.discard,
+        }}
+        talk={{
+          on: talk?.session === session.id,
+          start: open ? <TalkButton session={session.id} /> : null,
+          row: <TalkRow />,
         }}
         action={action}
         onAction={act}

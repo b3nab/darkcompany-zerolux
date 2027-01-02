@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { TalkAway } from "@/components/talk";
 import { ChevronLeftIcon, XIcon } from "lucide-react-native";
 import type { LucideIcon } from "lucide-react-native";
 import { createContext } from "react";
@@ -89,6 +90,7 @@ export function Screen({
           </View>
           {action}
         </View>
+        <TalkAway />
         <ScreenTitle.Provider value={title}>{children}</ScreenTitle.Provider>
       </DropArea>
     </SafeArea>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { TalkStart } from "./talk";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import {
+  useTalks,
   accountReady,
   agentSettingFields,
   claudeModes,
@@ -227,9 +229,12 @@ export function NewWork({
     last.set(own ? { with: id, folder: own } : { ...last.current(), with: id });
     setSet({});
   };
-  const send = async () => {
+  const talks = useTalks();
+  /** With `aloud`, one talks with the session as it starts: what is written goes first. */
+  const send = async (aloud?: boolean) => {
     const words = text.trim();
-    if ((!words && !attachments.picked.length) || busy || !ready) return;
+    const empty = !words && !attachments.picked.length;
+    if ((empty && !aloud) || busy || !ready) return;
     const picked = attachments.picked;
     let to = "";
     const started = await perform(async () => {
@@ -243,8 +248,16 @@ export function NewWork({
         return;
       }
       const images = await Promise.all(picked.map(({ file }) => imageOf(file)));
+      // Nothing is asked of it yet: its agent's main session is the one to talk with.
+      const main = empty && !page && agent?.main_session_id;
+      if (main) {
+        to = `/console/${main}`;
+        talks?.start(main);
+        return;
+      }
       // The agent's main session keeps its model. Explicit overrides start a new one.
       if (
+        !empty &&
         agent &&
         !page &&
         !branch &&
@@ -258,6 +271,7 @@ export function NewWork({
             keptFolder && keptFolder !== agent.folder ? keptFolder : undefined,
         });
         to = `/console/${session.id}`;
+        if (aloud) talks?.start(session.id);
         return;
       }
       const { session } = await chat.createSession({
@@ -277,8 +291,10 @@ export function NewWork({
         ...(choice("sandbox") ? { sandbox: choice("sandbox") } : {}),
       } as NewSession);
       // Its page shows the words on their way, and keeps them if they do not go.
-      void chat.input(session.id, words, "queue", images, 0).catch(() => {});
+      if (!empty)
+        void chat.input(session.id, words, "queue", images, 0).catch(() => {});
       to = `/console/${session.id}`;
+      if (aloud) talks?.start(session.id);
     });
     if (!started) return;
     write("");
@@ -691,6 +707,16 @@ export function NewWork({
         }
         send={() => void send()}
         voice={{ transcription: voice.available, hold: heldRecordings(BOX) }}
+        talk={{
+          on: false,
+          start: talks && !talk && folder && (
+            <TalkStart
+              start={() => void send(true)}
+              disabled={busy || !ready}
+            />
+          ),
+          row: null,
+        }}
       />
       {sheet}
       {page && (
