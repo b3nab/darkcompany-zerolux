@@ -21,6 +21,7 @@ import numpy as np
 
 import catalog
 import machine
+import telling
 from apart import Apart
 from downloads import Downloads
 from engines import EngineError, FasterWhisper, Parakeet, Transcribe, WhisperCpp, flowing, resident
@@ -31,6 +32,9 @@ RATE = 16000
 SURE = 3.0
 AGAINST = 0.9
 LIKELY = 0.6
+# How much of a recording holds a voice, in seconds, for words to be in it: a "sì" across a room
+# holds 0.19, most coughs and creaks less than this.
+SAYS = 0.12
 NAMES = {"italian": "it", "english": "en", "french": "fr", "german": "de", "spanish": "es",
          "portuguese": "pt", "dutch": "nl", "chinese": "zh", "japanese": "ja"}
 
@@ -298,11 +302,9 @@ class Ears:
             if not self.downloads.ready(model.id, model.files) and self.meanwhile():
                 return self.others.hear(audio, names, language or (None if config.language == "auto" else
                                                                    config.language), spoken)
-            if config.vad and config.engine == "transcribe.cpp":
-                self.ready()
-                if not self.loaded[0].spoken(audio):
-                    self.used = self.clock()
-                    return {"text": "", "language": None, "seconds": round(seconds, 2)}
+            # The model writes words for a cough or a creak too.
+            if config.vad and config.engine == "transcribe.cpp" and telling.voiced(audio) < SAYS:
+                return {"text": "", "language": None, "seconds": round(seconds, 2)}
             told = None
             if not language and config.language == "auto":
                 language = spoken if spoken in catalog.WHISPER else None
