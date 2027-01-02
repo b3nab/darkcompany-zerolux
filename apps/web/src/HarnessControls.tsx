@@ -300,6 +300,7 @@ export function ModeChip({
             type="button"
             variant="ghost"
             size="sm"
+            data-loud={free || plan?.on || undefined}
             title={plan ? "What it asks first  ⇧Tab" : "What it asks first"}
             className={cn(
               chip,

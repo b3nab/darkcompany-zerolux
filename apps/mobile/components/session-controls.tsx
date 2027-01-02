@@ -306,7 +306,12 @@ export function ModeChip({
   settings,
   open,
   setOpen,
-}: ControlProps & OpenProps) {
+  loud: only,
+}: ControlProps &
+  OpenProps & {
+    /** Only where it is out of the ordinary. */
+    loud?: boolean;
+  }) {
   const values = settings.data?.values ?? {};
   const editable = settings.data?.editable ?? [];
   if (session.harness === "pi" || !editable.length) return null;
@@ -345,6 +350,10 @@ export function ModeChip({
         onPress={() => take(key)}
       />
     ));
+  const free =
+    !plan?.on &&
+    (mode === "bypassPermissions" || sandbox === "danger-full-access");
+  if (only && !free && !plan?.on) return null;
   return (
     <>
       <Chip

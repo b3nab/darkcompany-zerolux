@@ -1,5 +1,7 @@
 import { useScreenReader } from "@/src/screen-reader";
-import { TalkButton, TalkRow } from "@/components/talk";
+import { TalkButton, TalkRow, TalkTurn } from "@/components/talk";
+import { PresenceDock } from "@/components/talk-looks";
+import { useReadMark, useTalkLook } from "@/src/talk-look";
 import { dismissKeyboard, mirror } from "@/src/direction";
 import { useBack } from "@/src/back";
 import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
@@ -673,15 +675,18 @@ export function SessionView({
                   keyboardOffset={insets.bottom}
                   onScroll={follow}
                   ListFooterComponent={
-                    readingHistory ||
-                    (isWorking(session) && state !== "asks") ||
-                    sent.some(
-                      (i) => i.status === "sending" || i.status === "sent",
-                    ) ? (
-                      <View className="self-start">
-                        <StateMark state="running" size={16} />
-                      </View>
-                    ) : null
+                    <>
+                      <TalkTurn session={id} />
+                      {readingHistory ||
+                      (isWorking(session) && state !== "asks") ||
+                      sent.some(
+                        (i) => i.status === "sending" || i.status === "sent",
+                      ) ? (
+                        <View className="self-start">
+                          <StateMark state="running" size={16} />
+                        </View>
+                      ) : null}
+                    </>
                   }
                   ListEmptyComponent={
                     readingHistory ? null : (
@@ -1212,6 +1217,9 @@ function Composer({
     </>
   );
   const talk = useTalk();
+  const look = useTalkLook();
+  const talks = talk?.session === session.id;
+  useReadMark(session.id, look === "page");
   if (!access.write)
     return (
       <View
@@ -1228,7 +1236,24 @@ function Composer({
     <>
       <DropHere accepts="images" {...attached.dropped} />
       <ComposerBox
-        above={above}
+        compact
+        loud={
+          <ModeChip
+            loud
+            session={session}
+            settings={settings}
+            open={false}
+            setOpen={(open) => setChip(open ? "mode" : undefined)}
+          />
+        }
+        above={
+          <>
+            {above}
+            {talks && look === "presence" ? (
+              <PresenceDock working={stop.allowed} />
+            ) : null}
+          </>
+        }
         error={notice || error || stop.error}
         chips={attached.chips}
         removeChip={(key) => attached.drop([key])}
@@ -1322,9 +1347,10 @@ function Composer({
           discard: voice.discard,
         }}
         talk={{
-          on: talk?.session === session.id,
+          on: talks && (look === "line" || look === "page"),
+          busy: talks,
           start: open ? <TalkButton session={session.id} /> : null,
-          row: <TalkRow />,
+          row: <TalkRow calm={look === "page"} />,
         }}
         action={action}
         onAction={act}

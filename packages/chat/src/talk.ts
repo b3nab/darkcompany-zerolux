@@ -48,6 +48,8 @@ export interface Talks {
   hold(held: boolean): void;
   /** How loud whoever has the turn is, from 0 to 1. */
   level(): number;
+  /** How far the sentence being read is, from 0 to 1. */
+  progress(): number;
 }
 
 /** The talks of the workspace open, where this client can have them. */

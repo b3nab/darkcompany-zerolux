@@ -13,12 +13,14 @@ export function useTypeInto(
   /** What is open, as the chat or the session: opening another focuses again. */
   opened: string,
   enabled = true,
+  /** Opening it puts one in its box: not in one that is a line until it is written to. */
+  takes = true,
 ) {
   const inUse = useRef(true);
   inUse.current = useInUse();
   useEffect(() => {
     if (!enabled || !matchMedia("(pointer: fine)").matches) return;
-    if (document.activeElement === document.body)
+    if (takes && document.activeElement === document.body)
       box.current?.focus({ preventScroll: true });
     const keys = (event: KeyboardEvent) => {
       // Of two composers in sight, the one on the side in use.
@@ -43,5 +45,5 @@ export function useTypeInto(
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
-  }, [box, opened, enabled]);
+  }, [box, opened, enabled, takes]);
 }

@@ -79,6 +79,8 @@ interface ComposerVoice {
 /** The box's height: one line at least, about six before its words scroll. */
 const LOWEST = 48;
 const HIGHEST = 144;
+/** And while it is one line. */
+const LINE = 52;
 
 /** How far left a held recording slides before it is dropped. */
 const CANCEL = 110;
@@ -112,6 +114,9 @@ export function Composer({
   trailing,
   voice,
   talk,
+  loud,
+  compact = false,
+  onLeave,
   action,
   onAction,
   onHold,
@@ -134,7 +139,19 @@ export function Composer({
   trailing?: ReactNode;
   voice: ComposerVoice;
   /** Talking with its session: how it starts, and its row while it goes on, over the words. */
-  talk?: { on: boolean; start: ReactNode; row: ReactNode };
+  talk?: {
+    on: boolean;
+    /** The microphone is the talk's, wherever it shows. */
+    busy?: boolean;
+    start: ReactNode;
+    row: ReactNode;
+  };
+  /** What of its settings is out of the ordinary, in sight also while it is a line. */
+  loud?: ReactNode;
+  /** One line until one writes in it. */
+  compact?: boolean;
+  /** Told when one leaves it with nothing written. */
+  onLeave?: () => void;
   action: ComposerAction;
   onAction: (action: ComposerAction) => void;
   /** Holding the filled button, where it offers more. */
@@ -163,6 +180,15 @@ export function Composer({
   // The box grows with its words however they arrive: typed, dictated, a mention or a draft.
   const [height, setHeight] = useState(LOWEST);
   const [binned, setBinned] = useState(false);
+  const [within, setWithin] = useState(false);
+  const wide =
+    !compact ||
+    within ||
+    !!input.value ||
+    chips.length > 0 ||
+    recording ||
+    busy ||
+    binned;
   useEffect(() => {
     if (!binned) return;
     const shown = setTimeout(() => setBinned(false), 900);
@@ -288,181 +314,224 @@ export function Composer({
           }}
         >
           {talk?.on ? talk.row : null}
-          {chips.length && !recording && !busy ? (
-            <LegendList
-              data={chips}
-              keyExtractor={(chip) => chip.key}
-              horizontal
-              estimatedItemSize={58}
-              showsHorizontalScrollIndicator={false}
-              style={{ height: 68, flexGrow: 0 }}
-              contentContainerStyle={{
-                gap: 8,
-                paddingLeft: 10,
-                paddingRight: 10,
-                paddingTop: 10,
-              }}
-              renderItem={({ item: chip, index: i }) => (
-                <View className="pt-1.5 pr-1.5">
-                  {chip.image ? (
-                    <Image
-                      source={{ uri: chip.uri }}
-                      accessibilityLabel={`Photo ${i + 1} of ${chips.length}`}
-                      className="size-13 rounded-lg border border-border"
-                    />
-                  ) : (
-                    <View className="h-13 max-w-44 flex-row items-center gap-2 rounded-lg border border-border bg-muted px-3">
-                      <FileTextIcon color={muted} size={18} strokeWidth={1.5} />
-                      <Text numberOfLines={1} className="shrink text-[13px]">
-                        {chip.name}
-                      </Text>
-                    </View>
-                  )}
-                  {removeChip ? (
-                    <Pressable
-                      onPress={() => removeChip(chip.key)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${chip.name}`}
-                      hitSlop={8}
-                      style={{ end: 0 }}
-                      className="absolute top-0 size-5 items-center justify-center rounded-full border border-border bg-card"
-                    >
-                      <XIcon color={muted} size={11} strokeWidth={2.5} />
-                    </Pressable>
-                  ) : null}
-                </View>
-              )}
-            />
-          ) : null}
-          {binned ? (
-            <Binned />
-          ) : recording ? (
-            <Recording seconds={voice.seconds} level={voice.level} />
-          ) : busy ? (
-            <View className="min-h-12 flex-row items-center gap-2.5 px-3.5 pt-3 pb-1">
-              <ActivityIndicator size="small" color={muted} />
-              <Text className="text-base text-muted-foreground">
-                Transcribing…
-              </Text>
-            </View>
-          ) : (
-            <View>
-              {/* The same words, unseen, measure how tall the box must be. */}
-              <Text
-                aria-hidden
-                pointerEvents="none"
-                onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
-                className="absolute inset-x-0 top-0 px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] opacity-0"
-              >
-                {`${input.value ?? ""}${input.value?.endsWith("\n") ? " " : ""}` ||
-                  " "}
-              </Text>
-              <TextInput
-                ref={inputRef}
-                {...input}
-                accessibilityLabel={input.placeholder || "Message"}
-                accessibilityState={{ disabled: input.editable === false }}
-                multiline
-                scrollEnabled={height > HIGHEST}
-                placeholderTextColor={faint}
-                style={{
-                  height: Math.min(HIGHEST, Math.max(LOWEST, height)),
+          <View>
+            {chips.length && !recording && !busy ? (
+              <LegendList
+                data={chips}
+                keyExtractor={(chip) => chip.key}
+                horizontal
+                estimatedItemSize={58}
+                showsHorizontalScrollIndicator={false}
+                style={{ height: 68, flexGrow: 0 }}
+                contentContainerStyle={{
+                  gap: 8,
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  paddingTop: 10,
                 }}
-                className={cn(
-                  "px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] text-foreground",
-                  input.editable === false && "opacity-60",
+                renderItem={({ item: chip, index: i }) => (
+                  <View className="pt-1.5 pr-1.5">
+                    {chip.image ? (
+                      <Image
+                        source={{ uri: chip.uri }}
+                        accessibilityLabel={`Photo ${i + 1} of ${chips.length}`}
+                        className="size-13 rounded-lg border border-border"
+                      />
+                    ) : (
+                      <View className="h-13 max-w-44 flex-row items-center gap-2 rounded-lg border border-border bg-muted px-3">
+                        <FileTextIcon
+                          color={muted}
+                          size={18}
+                          strokeWidth={1.5}
+                        />
+                        <Text numberOfLines={1} className="shrink text-[13px]">
+                          {chip.name}
+                        </Text>
+                      </View>
+                    )}
+                    {removeChip ? (
+                      <Pressable
+                        onPress={() => removeChip(chip.key)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${chip.name}`}
+                        hitSlop={8}
+                        style={{ end: 0 }}
+                        className="absolute top-0 size-5 items-center justify-center rounded-full border border-border bg-card"
+                      >
+                        <XIcon color={muted} size={11} strokeWidth={2.5} />
+                      </Pressable>
+                    ) : null}
+                  </View>
                 )}
               />
-            </View>
-          )}
-          {large && !recording && middle ? (
-            <View className="flex-row flex-wrap items-center px-2">
-              {middle}
-            </View>
-          ) : null}
-          <View className="min-h-12 flex-row items-center px-2 pt-0.5 pb-2">
-            {recording ? (
-              sliding ? (
-                <SlideHint slide={slide} />
-              ) : (
-                tool(XIcon, "Discard", bin)
-              )
-            ) : (
-              <>
-                {add ? (
-                  add.busy ? (
-                    <View className="size-10 items-center justify-center">
-                      <ActivityIndicator size="small" color={muted} />
-                    </View>
-                  ) : (
-                    <View
-                      aria-hidden={!!add.disabled || busy}
-                      pointerEvents={add.disabled || busy ? "none" : "auto"}
-                      className={cn((add.disabled || busy) && "opacity-35")}
-                    >
-                      <Menu label="Add" icon="plus" items={add.items} />
-                    </View>
-                  )
-                ) : null}
-                {large ? null : middle}
-              </>
-            )}
-            <View className="flex-1" />
-            {recording ? null : trailing}
-            {/* One microphone at a time: while one talks here, it is the talk's. */}
-            {recording || busy ? null : talk?.start}
-            {voice.dictation && !talk?.on ? (
-              <HoldButton
-                label="Dictate"
-                disabled={busy}
-                selected={recording}
-                slide={slide}
-                lifted={lifted}
-                onDown={down}
-                onMove={move}
-                onUp={up}
-                className={cn(
-                  "size-10 items-center justify-center rounded-full",
-                  recording && "bg-destructive/10",
-                  busy && "opacity-35",
-                )}
-              >
-                <MicIcon
-                  color={recording ? destructive : muted}
-                  size={20}
-                  strokeWidth={1.5}
-                />
-              </HoldButton>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={labels[action]}
-              accessibilityState={{ disabled: waiting || busy, busy }}
-              disabled={waiting || busy}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                // Dictation ends here, its words for the box; the rest is the screen's.
-                if (action === "write") voice.finish();
-                else onAction(action);
-              }}
-              onLongPress={onHold}
-              delayLongPress={350}
+            {binned ? (
+              <Binned />
+            ) : recording ? (
+              <Recording seconds={voice.seconds} level={voice.level} />
+            ) : busy ? (
+              <View className="min-h-12 flex-row items-center gap-2.5 px-3.5 pt-3 pb-1">
+                <ActivityIndicator size="small" color={muted} />
+                <Text className="text-base text-muted-foreground">
+                  Transcribing…
+                </Text>
+              </View>
+            ) : (
+              <View>
+                {/* The same words, unseen, measure how tall the box must be. */}
+                <Text
+                  aria-hidden
+                  pointerEvents="none"
+                  onLayout={(event) =>
+                    setHeight(event.nativeEvent.layout.height)
+                  }
+                  className="absolute inset-x-0 top-0 px-4.5 pt-3.5 pb-1 font-sans text-[16.5px] opacity-0"
+                >
+                  {`${input.value ?? ""}${input.value?.endsWith("\n") ? " " : ""}` ||
+                    " "}
+                </Text>
+                {!wide ? (
+                  <Text
+                    aria-hidden
+                    pointerEvents="none"
+                    numberOfLines={1}
+                    className="absolute top-3.5 text-[16.5px] text-faint"
+                    style={{ start: 52, end: talk?.busy ? 56 : 138 }}
+                  >
+                    {input.placeholder}
+                  </Text>
+                ) : null}
+                <TextInput
+                  ref={inputRef}
+                  {...input}
+                  placeholder={wide ? input.placeholder : undefined}
+                  onFocus={() => setWithin(true)}
+                  onBlur={() => {
+                    setWithin(false);
+                    if (!input.value) onLeave?.();
+                  }}
+                  accessibilityLabel={input.placeholder || "Message"}
+                  accessibilityState={{ disabled: input.editable === false }}
+                  multiline
+                  scrollEnabled={height > HIGHEST}
+                  placeholderTextColor={faint}
+                  style={{
+                    height: wide
+                      ? Math.min(HIGHEST, Math.max(LOWEST, height))
+                      : LINE,
+                    ...(wide
+                      ? {}
+                      : {
+                          paddingStart: 52,
+                          paddingEnd: talk?.busy ? 56 : 138,
+                        }),
+                  }}
+                  className={cn(
+                    "font-sans text-[16.5px] text-foreground",
+                    wide ? "px-4.5 pt-3.5 pb-1" : "pt-3.5 pb-0",
+                    input.editable === false && "opacity-60",
+                  )}
+                />
+              </View>
+            )}
+            {wide && large && !recording && middle ? (
+              <View className="flex-row flex-wrap items-center px-2">
+                {middle}
+              </View>
+            ) : null}
+            <View
+              pointerEvents="box-none"
               className={cn(
-                "ml-1 size-9 items-center justify-center rounded-full bg-primary active:opacity-80",
-                (waiting || busy) && "opacity-40",
+                "flex-row items-center px-2",
+                wide
+                  ? "min-h-12 pt-0.5 pb-2"
+                  : "absolute inset-x-0 bottom-0 h-13",
               )}
             >
-              {Icon ? (
-                <Icon
-                  color={onLamp}
-                  fill={action === "interrupt" ? onLamp : "none"}
-                  size={action === "interrupt" ? 14 : 19}
-                  strokeWidth={2}
-                />
+              {recording ? (
+                sliding ? (
+                  <SlideHint slide={slide} />
+                ) : (
+                  tool(XIcon, "Discard", bin)
+                )
               ) : (
-                <ActivityIndicator size="small" color={onLamp} />
+                <>
+                  {add ? (
+                    add.busy ? (
+                      <View className="size-10 items-center justify-center">
+                        <ActivityIndicator size="small" color={muted} />
+                      </View>
+                    ) : (
+                      <View
+                        aria-hidden={!!add.disabled || busy}
+                        pointerEvents={add.disabled || busy ? "none" : "auto"}
+                        className={cn((add.disabled || busy) && "opacity-35")}
+                      >
+                        <Menu label="Add" icon="plus" items={add.items} />
+                      </View>
+                    )
+                  ) : null}
+                  {large || !wide ? null : middle}
+                </>
               )}
-            </Pressable>
+              <View pointerEvents="none" className="flex-1" />
+              {wide ? null : loud}
+              {recording || !wide ? null : trailing}
+              {/* One microphone at a time: while one talks here, it is the talk's. */}
+              {recording || busy ? null : talk?.start}
+              {voice.dictation && !talk?.on && !talk?.busy ? (
+                <HoldButton
+                  label="Dictate"
+                  disabled={busy}
+                  selected={recording}
+                  slide={slide}
+                  lifted={lifted}
+                  onDown={down}
+                  onMove={move}
+                  onUp={up}
+                  className={cn(
+                    "size-10 items-center justify-center rounded-full",
+                    recording && "bg-destructive/10",
+                    busy && "opacity-35",
+                  )}
+                >
+                  <MicIcon
+                    color={recording ? destructive : muted}
+                    size={20}
+                    strokeWidth={1.5}
+                  />
+                </HoldButton>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={labels[action]}
+                accessibilityState={{ disabled: waiting || busy, busy }}
+                disabled={waiting || busy}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  // Dictation ends here, its words for the box; the rest is the screen's.
+                  if (action === "write") voice.finish();
+                  else onAction(action);
+                }}
+                onLongPress={onHold}
+                delayLongPress={350}
+                className={cn(
+                  "ml-1 size-9 items-center justify-center rounded-full bg-primary active:opacity-80",
+                  (waiting || busy) && "opacity-40",
+                )}
+              >
+                {Icon ? (
+                  <Icon
+                    color={onLamp}
+                    fill={action === "interrupt" ? onLamp : "none"}
+                    size={action === "interrupt" ? 14 : 19}
+                    strokeWidth={2}
+                  />
+                ) : (
+                  <ActivityIndicator size="small" color={onLamp} />
+                )}
+              </Pressable>
+            </View>
           </View>
         </View>
       </View>

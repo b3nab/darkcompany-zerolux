@@ -25,6 +25,8 @@ import { ActorMark } from "@/components/member";
 import { Text } from "@/components/ui/text";
 import { cn } from "@/lib/utils";
 import { createTalks } from "@/src/talk-engine";
+import { useTalkLook } from "@/src/talk-look";
+import { Presence } from "@/components/talk-orb";
 import { useReducedMotion } from "react-native-reanimated";
 import { useOpenSession } from "@/src/kernel";
 
@@ -199,10 +201,22 @@ function Acts({
 }
 
 /** What is heard or said now; while neither speaks, what the talk does. */
-function Now({ talk, level }: { talk: Talk; level: () => number }) {
-  if (talk.turn === "hearing" && talkOpen(talk)) return <Voice level={level} />;
+function Now({
+  talk,
+  level,
+  calm,
+}: {
+  talk: Talk;
+  level: () => number;
+  /** What is said shows in the conversation, and not here. */
+  calm?: boolean;
+}) {
+  if (talk.turn === "hearing" && talkOpen(talk) && !calm)
+    return <Voice level={level} />;
   const words =
-    !talk.error && (talk.turn === "speaking" || talk.turn === "sending")
+    !calm &&
+    !talk.error &&
+    (talk.turn === "speaking" || talk.turn === "sending")
       ? talk.words
       : undefined;
   const asks = talk.asks && talkOpen(talk);
@@ -227,18 +241,41 @@ function Now({ talk, level }: { talk: Talk; level: () => number }) {
 }
 
 /** A talk in the box of its session, over the words one writes. */
-export function TalkRow() {
+export function TalkRow({ calm }: { calm?: boolean }) {
   const talk = useTalk();
   const talks = useTalks();
   if (!talk || !talks) return null;
   return (
     <View
+      nativeID="talk-row"
       accessibilityLabel="Talk"
       className="min-h-14 flex-row items-center gap-2.5 border-b border-border py-1.5 pr-2 pl-3.5"
     >
       <Sign talk={talk} level={talks.level} />
-      <Now talk={talk} level={talks.level} />
+      <Now talk={talk} level={talks.level} calm={calm} />
       <Acts talk={talk} talks={talks} />
+    </View>
+  );
+}
+
+/** In the conversation's own end, one's words as they are said: where they will be written. */
+export function TalkTurn({ session }: { session: string }) {
+  const talk = useTalk();
+  const talks = useTalks();
+  const look = useTalkLook();
+  if (!talks || talk?.session !== session || look !== "page") return null;
+  if (talk.turn !== "hearing" && talk.turn !== "sending") return null;
+  return (
+    <View nativeID="talk-turn" className="mt-4 w-full items-end">
+      <View className="min-h-12 w-3/4 flex-row items-center rounded-3xl border border-dashed border-human/50 px-4 py-3">
+        {talk.turn === "hearing" ? (
+          <Voice level={talks.level} />
+        ) : (
+          <Text className="text-[16px] text-muted-foreground">
+            {talk.words}
+          </Text>
+        )}
+      </View>
     </View>
   );
 }
@@ -250,19 +287,33 @@ export function TalkAway() {
   const open = useOpenSession();
   const router = useRouter();
   const path = usePathname();
+  const look = useTalkLook();
   const session = open?.chat.sessions.find((one) => one.id === talk?.session);
-  if (!talk || !talks || !session || path === `/session/${session.id}`)
+  if (
+    !talk ||
+    !talks ||
+    !session ||
+    // A card is there whatever is open.
+    (path === `/session/${session.id}` && look !== "card")
+  )
     return null;
   const agent = open?.actors.find((one) => one.id === session.actor_id);
   return (
-    <View className="mx-3 mb-2 min-h-14 flex-row items-center gap-1 rounded-2xl border border-border bg-card py-1 pr-1.5 pl-3">
+    <View
+      nativeID="talk-away"
+      className="mx-3 mb-2 min-h-14 flex-row items-center gap-1 rounded-2xl border border-border bg-card py-1 pr-1.5 pl-3"
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`Back to ${session.title}`}
         onPress={() => router.push(`/session/${session.id}`)}
         className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2.5"
       >
-        <Sign talk={talk} level={talks.level} />
+        {look === "card" || look === "presence" ? (
+          <Presence talk={talk} talks={talks} size={40} />
+        ) : (
+          <Sign talk={talk} level={talks.level} />
+        )}
         <View className="min-w-0 flex-1">
           <View className="flex-row items-center gap-1.5">
             {agent ? (

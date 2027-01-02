@@ -68,7 +68,7 @@ export const createTalks = (): Talks | undefined => {
     listeners.forEach((listen) => listen());
   };
   const audio = new Audio();
-  let sounding: { levels: number[]; from: number } | undefined;
+  let sounding: { levels: number[]; from: number; lasts: number } | undefined;
   const hush = () => {
     audio.pause();
     sounding = undefined;
@@ -118,7 +118,11 @@ export const createTalks = (): Talks | undefined => {
       change({ turn: "speaking", words: one.text });
       audio.src = await sound(`${line}-${i}`);
       if (mine !== run || !talk) return false;
-      sounding = { levels: one.levels, from: performance.now() };
+      sounding = {
+        levels: one.levels,
+        from: performance.now(),
+        lasts: one.seconds * 1000,
+      };
       await audio.play().catch(() => {});
       if (!(await wait(reads(one.seconds) + 120, mine))) return false;
     }
@@ -409,6 +413,10 @@ export const createTalks = (): Talks | undefined => {
       change({ muted: true });
       void play({ you: "A che punto sei?", aloud: "where" }, mine);
     },
+    progress: () =>
+      sounding
+        ? Math.min(1, (performance.now() - sounding.from) / sounding.lasts)
+        : 0,
     level() {
       if (sounding) {
         const i = Math.floor((performance.now() - sounding.from) / 50);

@@ -91,7 +91,7 @@ import {
 } from "./connection-status";
 import { Meetings } from "./Meetings";
 import { VoiceLineProvider } from "./voice-line";
-import { TalkAway, TalksProvider } from "./talk";
+import { TalkAway, TalkOver, TalksProvider } from "./talk";
 import { VoiceControls } from "./voice-pill";
 import { navigationBlock, useNavigationGuard } from "./navigation-guard";
 import { useProposalNotices, useSessionNotices } from "./notices";
@@ -1270,6 +1270,7 @@ function Window({
                           data-voice-slot
                           className="shrink-0 bg-sidebar has-[[data-voice-strip]]:border-t"
                         />
+                        <TalkOver chat={chat} actors={actors} />
                         <TalkAway
                           chat={chat}
                           actors={actors}

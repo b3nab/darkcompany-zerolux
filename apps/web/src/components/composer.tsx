@@ -110,6 +110,10 @@ interface ComposerAdd {
 
 /** Holding the primary button long enough opens its other ways to send. */
 const HOLD = 450;
+/** Closed, of its settings only what is out of the ordinary is in sight. */
+const CALM = "[&>*:not([data-loud])]:hidden";
+/** How tall it is open, with a line of text. */
+const OPEN = 84;
 /** How far left a held Dictate is slid to drop its recording, in pixels. */
 const CANCEL = 110;
 
@@ -146,6 +150,9 @@ export function Composer({
   interrupt,
   voice,
   talk,
+  compact = false,
+  room,
+  left: gone,
 }: {
   /** Names the box for screen readers. */
   label: string;
@@ -192,7 +199,22 @@ export function Composer({
   /** Whether dictation is in words here, and where its recordings wait. */
   voice: Omit<VoiceTargets, "write">;
   /** Talking with its session: how it starts, and its row while it goes on, over the text. */
-  talk?: { on: boolean; start: ReactNode; row: ReactNode };
+  talk?: {
+    on: boolean;
+    /** The microphone is the talk's, wherever it shows. */
+    busy?: boolean;
+    start: ReactNode;
+    row: ReactNode;
+  };
+  /**
+   * One line while nobody writes in it, over the end of what is read: pressed, or written to,
+   * it opens with all it has. What is out of the ordinary stays in sight (`data-loud`).
+   */
+  compact?: boolean;
+  /** Told how much room it takes, open, at the end of what is read: closing moves nothing. */
+  room?: (pixels: number) => void;
+  /** Told when it closes. */
+  left?: () => void;
 }) {
   const recorder = useRecorder();
   const own = useRef<HTMLTextAreaElement>(null);
@@ -210,6 +232,7 @@ export function Composer({
           ? "Wait for the current action to finish."
           : undefined,
   );
+  const [within, setWithin] = useState(false);
   const [holding, setHolding] = useState(false);
   const menuHold = useRef<ReturnType<typeof setTimeout>>(undefined);
   const opened = useRef(false);
@@ -221,7 +244,13 @@ export function Composer({
     at.style.height = "auto";
     at.style.height = `${at.scrollHeight}px`;
   }, [field]);
-  useLayoutEffect(fit, [fit, text, speech.dictating, speech.transcribing]);
+  useLayoutEffect(fit, [
+    fit,
+    text,
+    within,
+    speech.dictating,
+    speech.transcribing,
+  ]);
   // Narrower or wider, as when its page moves beside another, its lines wrap anew.
   useEffect(() => {
     const at = field.current;
@@ -236,6 +265,46 @@ export function Composer({
     return () => watch.disconnect();
   }, [field, fit, speech.dictating, speech.transcribing]);
   const filled = !!text.trim() || extra;
+  const card = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLFormElement>(null);
+  const wide =
+    !compact ||
+    within ||
+    filled ||
+    speech.dictating ||
+    speech.transcribing ||
+    !!speech.issue;
+  /** What opens from it takes the focus for a while, and it stays as it is. */
+  const left = () =>
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (
+        whole.current?.contains(at) ||
+        at?.closest(
+          "[role=menu],[role=listbox],[role=dialog],[data-slot$=content]",
+        ) ||
+        whole.current?.querySelector("[aria-expanded=true]")
+      )
+        return;
+      setWithin(false);
+      gone?.();
+    });
+  const tell = useRef(room);
+  tell.current = room;
+  useEffect(() => {
+    if (!compact || typeof ResizeObserver === "undefined") return;
+    const said = () => {
+      const form = whole.current?.offsetHeight ?? 0;
+      const own = card.current?.offsetHeight ?? 0;
+      const row =
+        card.current?.querySelector<HTMLElement>("[data-talk]")?.offsetHeight ??
+        0;
+      tell.current?.(form - own + Math.max(own, OPEN + row));
+    };
+    const watch = new ResizeObserver(said);
+    for (const at of [whole.current, card.current]) if (at) watch.observe(at);
+    return () => watch.disconnect();
+  }, [compact]);
   const canDictate = open && voice.transcription;
   const clock = `${Math.floor(recorder.seconds / 60)}:${String(recorder.seconds % 60).padStart(2, "0")}`;
   const ways = working && filled && !speech.dictating && later;
@@ -389,13 +458,45 @@ export function Composer({
 
   return (
     <form
-      className="flex flex-col gap-2 px-3 pt-1 pb-3 group-data-bare/box:p-0 md:px-5"
+      ref={whole}
+      data-composer-open={wide || undefined}
+      // To write opens it; a button of its own, pressed, leaves it as it is.
+      onFocus={(event) =>
+        (event.target as Element) === field.current && setWithin(true)
+      }
+      onBlur={left}
+      onKeyDown={(event) => {
+        // Empty, Esc leaves it: what it stops in the session is the next one's.
+        if (
+          !compact ||
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          filled ||
+          // While it works Esc stops it, as anywhere in its session.
+          working ||
+          !within
+        )
+          return;
+        event.preventDefault();
+        (document.activeElement as HTMLElement | null)?.blur();
+        setWithin(false);
+      }}
+      className={cn(
+        "flex flex-col gap-2 px-3 pt-1 pb-3 group-data-bare/box:p-0 md:px-5",
+        compact &&
+          "pointer-events-none bg-[linear-gradient(to_top,var(--color-background)_2.25rem,transparent_4rem)]",
+      )}
       onSubmit={(event) => {
         event.preventDefault();
         if (submits && !primary.disabled) send();
       }}
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2">
+      <div
+        className={cn(
+          "mx-auto flex w-full max-w-3xl flex-col gap-2",
+          compact && "*:pointer-events-auto",
+        )}
+      >
         {above}
         {error && (
           <p role="alert" className="text-xs text-destructive">
@@ -411,171 +512,243 @@ export function Composer({
             onDismiss={() => field.current?.focus()}
           />
         )}
-        <div className="@container/box relative flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70">
+        <div
+          ref={card}
+          data-closed={!wide || undefined}
+          onPointerDown={(event) => {
+            // Anywhere on it that is no control of its own, one writes.
+            if (
+              !compact ||
+              (event.target as Element).closest("button,a,input,textarea")
+            )
+              return;
+            event.preventDefault();
+            field.current?.focus();
+          }}
+          className={cn(
+            "group/card @container/box relative flex flex-col rounded-xl border border-input bg-card shadow-sm transition-[border-color,box-shadow] focus-within:border-faint/70",
+            compact && "cursor-text shadow-[0_6px_24px_-10px_rgb(0_0_0/.22)]",
+          )}
+        >
           {talk?.on && talk.row}
           {chips && !speech.dictating && !binned && (
-            <div className="flex flex-wrap gap-2 px-3 pt-3">{chips}</div>
+            <div className="flex flex-wrap gap-2 px-3 pt-3 empty:hidden">
+              {chips}
+            </div>
           )}
-          {binned ? (
-            <div className="flex min-h-11 items-center px-3.5 pt-2.5">
-              <Trash2Icon
-                aria-label="Discarded"
-                className="composer-bin size-5 text-destructive"
-              />
-            </div>
-          ) : speech.dictating ? (
-            <div
-              role="status"
-              className="flex min-h-11 items-center gap-2.5 px-3.5 pt-2.5 text-sm"
-            >
-              <span
-                aria-hidden
-                className="size-2.5 shrink-0 rounded-full bg-destructive"
-              />
-              <span className="shrink-0 font-mono">Listening · {clock}</span>
-              <Wave level={recorder.level} />
-            </div>
-          ) : speech.transcribing ? (
-            <div
-              role="status"
-              className="flex min-h-11 items-center gap-2.5 px-3.5 pt-2.5 text-sm text-muted-foreground"
-            >
-              <LoaderCircleIcon className="size-4 animate-spin" />
-              Transcribing…
-            </div>
-          ) : (
-            <textarea
-              {...textarea}
-              data-composer=""
-              ref={field}
-              aria-label={label}
-              rows={1}
-              value={text}
-              disabled={!open}
-              placeholder={placeholder}
-              onChange={(event) => setText(event.target.value)}
-              className={cn(
-                "max-h-48 min-h-11 resize-none bg-transparent px-3.5 pt-2.5 pb-1 text-sm outline-none placeholder:text-faint disabled:opacity-60",
-                mono && "font-mono text-[13px]",
-                hint && "pr-16",
+          <div
+            className={cn(
+              "grid items-center",
+              wide
+                ? "grid-cols-[auto_minmax(0,auto)_minmax(0,1fr)_auto] [grid-template-areas:'text_text_text_text'_'add_tools_._acts']"
+                : "grid-cols-[auto_minmax(0,1fr)_minmax(0,auto)_auto] [grid-template-areas:'add_text_tools_acts']",
+            )}
+          >
+            <div className="relative min-w-0 [grid-area:text]">
+              {binned ? (
+                <div className="flex min-h-11 items-center px-3.5 pt-2.5">
+                  <Trash2Icon
+                    aria-label="Discarded"
+                    className="composer-bin size-5 text-destructive"
+                  />
+                </div>
+              ) : speech.dictating ? (
+                <div
+                  role="status"
+                  className="flex min-h-11 items-center gap-2.5 px-3.5 pt-2.5 text-sm"
+                >
+                  <span
+                    aria-hidden
+                    className="size-2.5 shrink-0 rounded-full bg-destructive"
+                  />
+                  <span className="shrink-0 font-mono">
+                    Listening · {clock}
+                  </span>
+                  <Wave level={recorder.level} />
+                </div>
+              ) : speech.transcribing ? (
+                <div
+                  role="status"
+                  className="flex min-h-11 items-center gap-2.5 px-3.5 pt-2.5 text-sm text-muted-foreground"
+                >
+                  <LoaderCircleIcon className="size-4 animate-spin" />
+                  Transcribing…
+                </div>
+              ) : (
+                <textarea
+                  {...textarea}
+                  data-composer=""
+                  ref={field}
+                  aria-label={label}
+                  rows={1}
+                  value={text}
+                  disabled={!open}
+                  placeholder={placeholder}
+                  onChange={(event) => setText(event.target.value)}
+                  className={cn(
+                    "block max-h-48 w-full resize-none bg-transparent text-sm outline-none placeholder:text-faint disabled:opacity-60",
+                    wide
+                      ? "min-h-11 px-3.5 pt-2.5 pb-1"
+                      : "h-11! min-h-11 overflow-hidden px-2 py-3 leading-5 whitespace-nowrap",
+                    mono && "font-mono text-[13px]",
+                    hint && "pr-16",
+                  )}
+                />
               )}
-            />
-          )}
-          {hint && !text && (
-            <button
-              type="button"
-              onClick={takeHint}
+              {hint && !text && wide && (
+                <button
+                  type="button"
+                  onClick={takeHint}
+                  className={cn(
+                    "absolute right-3 rounded-sm px-1.5 py-0.5 text-[12px] text-faint ring-1 ring-border hover:text-foreground",
+                    "top-2.5",
+                  )}
+                >
+                  <span className="pointer-coarse:hidden">{hint}</span>
+                  <span className="hidden pointer-coarse:inline">Use</span>
+                </button>
+              )}
+            </div>
+            <div
               className={cn(
-                "absolute right-3 rounded-sm px-1.5 py-0.5 text-[12px] text-faint ring-1 ring-border hover:text-foreground",
-                talk?.on ? "top-13.5" : "top-2.5",
+                "flex items-center pl-1.5 [grid-area:add]",
+                wide ? "pb-1.5" : "py-1.5",
               )}
             >
-              <span className="pointer-coarse:hidden">{hint}</span>
-              <span className="hidden pointer-coarse:inline">Use</span>
-            </button>
-          )}
-          <div className="flex items-center gap-1 px-1.5 pb-1.5">
-            {speech.dictating && held ? (
-              <span
-                className="flex animate-in items-center gap-1 px-1.5 text-sm whitespace-nowrap text-muted-foreground fade-in duration-150"
-                style={{
-                  opacity: Math.max(0, Math.min(1, 1 + slide / (CANCEL * 0.9))),
-                  transform: `translateX(${slide / 2}px)`,
-                }}
-              >
-                <ChevronLeftIcon className="composer-nudge size-4 text-faint" />
-                Slide to cancel
-              </span>
-            ) : speech.dictating || binned ? (
-              !binned && (
+              {speech.dictating && held ? (
+                <span
+                  className="flex animate-in items-center gap-1 px-1.5 text-sm whitespace-nowrap text-muted-foreground fade-in duration-150"
+                  style={{
+                    opacity: Math.max(
+                      0,
+                      Math.min(1, 1 + slide / (CANCEL * 0.9)),
+                    ),
+                    transform: `translateX(${slide / 2}px)`,
+                  }}
+                >
+                  <ChevronLeftIcon className="composer-nudge size-4 text-faint" />
+                  Slide to cancel
+                </span>
+              ) : speech.dictating || binned ? (
+                !binned && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Discard"
+                    title="Discard"
+                    onClick={speech.discard}
+                  >
+                    <XIcon />
+                  </Button>
+                )
+              ) : (
+                <>
+                  {add && add.length > 0 && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        disabled={!open || speech.transcribing}
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Add"
+                            title="Add"
+                          />
+                        }
+                      >
+                        <PlusIcon />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-60">
+                        {add.map((item) => (
+                          <DropdownMenuItem
+                            key={item.label}
+                            onClick={item.take}
+                          >
+                            {item.icon}
+                            {item.label}
+                            {item.keys && (
+                              <DropdownMenuShortcut>
+                                {item.keys}
+                              </DropdownMenuShortcut>
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </>
+              )}
+            </div>
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-1 [grid-area:tools]",
+                wide ? "pb-1.5 pl-1" : CALM,
+                (speech.dictating || binned) && "hidden",
+              )}
+            >
+              {settings}
+            </div>
+            <div
+              className={cn(
+                "flex items-center gap-1 pr-1.5 [grid-area:acts]",
+                wide ? "pb-1.5" : "py-1.5",
+              )}
+            >
+              {!speech.dictating && (
+                <span
+                  className={cn(
+                    "flex items-center gap-1 empty:hidden",
+                    !wide && CALM,
+                  )}
+                >
+                  {meter}
+                </span>
+              )}
+              {/* One microphone at a time: while one talks here, it is the talk's. */}
+              {!speech.dictating && !speech.transcribing && talk?.start}
+              {canDictate && !talk?.on && !talk?.busy && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="Discard"
-                  title="Discard"
-                  onClick={speech.discard}
+                  aria-label="Dictate"
+                  title="Dictate"
+                  aria-pressed={speech.dictating}
+                  disabled={busy || speech.transcribing}
+                  {...press}
+                  style={lifted?.style}
+                  className={cn(
+                    "transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] aria-pressed:bg-destructive/12 aria-pressed:text-destructive",
+                    lifted?.className,
+                  )}
                 >
-                  <XIcon />
+                  <MicIcon />
                 </Button>
-              )
-            ) : (
-              <>
-                {add && add.length > 0 && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      disabled={!open || speech.transcribing}
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Add"
-                          title="Add"
-                        />
-                      }
+              )}
+              {ways ? (
+                <DropdownMenu
+                  open={holding}
+                  onOpenChange={(open) => !open && setHolding(false)}
+                >
+                  <DropdownMenuTrigger render={button} />
+                  <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuItem onClick={later.steer}>
+                      Into this turn
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={later.stop}
                     >
-                      <PlusIcon />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-60">
-                      {add.map((item) => (
-                        <DropdownMenuItem key={item.label} onClick={item.take}>
-                          {item.icon}
-                          {item.label}
-                          {item.keys && (
-                            <DropdownMenuShortcut>
-                              {item.keys}
-                            </DropdownMenuShortcut>
-                          )}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-                {settings}
-              </>
-            )}
-            <span className="flex-1" />
-            {!speech.dictating && meter}
-            {/* One microphone at a time: while one talks here, it is the talk's. */}
-            {!speech.dictating && !speech.transcribing && talk?.start}
-            {canDictate && !talk?.on && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Dictate"
-                title="Dictate"
-                aria-pressed={speech.dictating}
-                disabled={busy || speech.transcribing}
-                {...press}
-                style={lifted?.style}
-                className={cn(
-                  "transition-transform duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] aria-pressed:bg-destructive/12 aria-pressed:text-destructive",
-                  lifted?.className,
-                )}
-              >
-                <MicIcon />
-              </Button>
-            )}
-            {ways ? (
-              <DropdownMenu
-                open={holding}
-                onOpenChange={(open) => !open && setHolding(false)}
-              >
-                <DropdownMenuTrigger render={button} />
-                <DropdownMenuContent align="end" className="w-52">
-                  <DropdownMenuItem onClick={later.steer}>
-                    Into this turn
-                  </DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onClick={later.stop}>
-                    Stop and send
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              button
-            )}
+                      Stop and send
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                button
+              )}
+            </div>
           </div>
         </div>
       </div>

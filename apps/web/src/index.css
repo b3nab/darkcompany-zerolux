@@ -268,3 +268,12 @@
 ::highlight(read) {
   background-color: color-mix(in oklab, var(--color-agent) 20%, transparent);
 }
+
+/* What is still to be read waits for its voice. */
+::highlight(unread) {
+  color: color-mix(
+    in oklab,
+    var(--color-foreground) 34%,
+    var(--color-background)
+  );
+}

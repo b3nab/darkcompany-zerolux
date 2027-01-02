@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { TalkCard } from "./talk-looks";
+import { useTalkLook } from "./talk-look";
 import {
   AudioLinesIcon,
   MicIcon,
@@ -120,17 +122,23 @@ function Now({
   level,
   works,
   keys,
+  calm,
 }: {
   talk: Talk;
   level: () => number;
+  /** What is said shows in the page, and not here. */
+  calm?: boolean;
   /** Space talks here. */
   keys?: boolean;
   /** Its session works, out of sight. */
   works?: boolean;
 }) {
-  if (talk.turn === "hearing" && talkOpen(talk)) return <Voice level={level} />;
+  if (talk.turn === "hearing" && talkOpen(talk) && !calm)
+    return <Voice level={level} />;
   const words =
-    !talk.error && (talk.turn === "speaking" || talk.turn === "sending")
+    !calm &&
+    !talk.error &&
+    (talk.turn === "speaking" || talk.turn === "sending")
       ? talk.words
       : undefined;
   const open = talkOpen(talk);
@@ -272,7 +280,7 @@ function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
  * A talk in the box of its session, over the words one writes: what is heard, what is said and
  * what can be done with it. The conversation above stays where it is.
  */
-export function TalkRow() {
+export function TalkRow({ calm }: { calm?: boolean }) {
   const talk = useTalk();
   const talks = useTalks();
   if (!talk || !talks) return null;
@@ -285,7 +293,7 @@ export function TalkRow() {
       className="@container flex h-11 animate-in items-center gap-2.5 border-b border-border pr-1.5 pl-3 duration-200 fade-in"
     >
       <Sign talk={talk} level={talks.level} />
-      <Now talk={talk} level={talks.level} keys />
+      <Now talk={talk} level={talks.level} keys calm={calm} />
       <Acts talk={talk} talks={talks} />
       {/* Not each turn: a screen reader would speak over both. */}
       <span role="status" className="sr-only">
@@ -361,8 +369,10 @@ export function TalkAway({
   const talk = useTalk();
   const session = chat.sessions.find((one) => one.id === talk?.session);
   const waits = chat.sessions.find((one) => one.id === talk?.waits);
+  const look = useTalkLook();
   if (!talk || !session || !slot || shown.includes(session.id)) return null;
   const agent = actors.find((one) => one.id === session.actor_id);
+  if (look === "card") return null;
   return createPortal(
     <TalkLine
       mark={
@@ -382,6 +392,41 @@ export function TalkAway({
       waits={waits && { title: waits.title, to: `/console/${waits.id}` }}
     />,
     slot,
+  );
+}
+
+/** The talk's card, over whatever the window shows. */
+export function TalkOver({ chat, actors }: { chat: Chat; actors: Actor[] }) {
+  const talk = useTalk();
+  const look = useTalkLook();
+  const navigate = useNavigate();
+  const session = chat.sessions.find((one) => one.id === talk?.session);
+  const waits = chat.sessions.find((one) => one.id === talk?.waits);
+  if (look !== "card" || !session) return null;
+  const agent = actors.find((one) => one.id === session.actor_id);
+  return (
+    <TalkCard
+      mark={
+        agent ? (
+          <ActorMark
+            kind="agent"
+            name={agent.name}
+            className="size-5 rounded-md text-[10px]"
+          />
+        ) : (
+          <HarnessMark harness={session.harness} className="size-4.5" />
+        )
+      }
+      title={session.title || "Session"}
+      working={sessionAttention(session, chat.approvals) === "working"}
+      open={() => void navigate(`/console/${session.id}`)}
+      waits={
+        waits && {
+          title: waits.title,
+          open: () => void navigate(`/console/${waits.id}`),
+        }
+      }
+    />
   );
 }
 
@@ -501,64 +546,20 @@ export function useTalkKeys(session: string, inUse: () => boolean) {
   }, [talks, session]);
 }
 
-/**
- * Marks in the conversation the sentence being read, without touching what is drawn: where the
- * browser cannot, the row alone says it.
- */
-export function useReadMark(session: string, pane: () => Element | null) {
+/** In the conversation's own end, one's words as they are said: where they will be written. */
+export function TalkTurn({ session }: { session: string }) {
   const talk = useTalk();
-  const words =
-    talk?.session === session && talk.turn === "speaking"
-      ? talk.words
-      : undefined;
-  const at = useRef(pane);
-  at.current = pane;
-  useEffect(() => {
-    const marks = globalThis.CSS?.highlights;
-    if (!marks || !words) return;
-    const mark = () => {
-      const root = at.current();
-      const found = root && rangeOf(root, words);
-      if (found) marks.set("read", new Highlight(found));
-    };
-    mark();
-    // Its words may still be on their way to the page.
-    const timer = setInterval(mark, 250);
-    return () => {
-      clearInterval(timer);
-      marks.delete("read");
-    };
-  }, [words]);
-}
-
-/** Where `words` are last in what `root` shows, whatever elements they are split in. */
-function rangeOf(root: Element, words: string) {
-  const nodes: [Text, number][] = [];
-  let all = "";
-  // In the conversation alone: the talk's own row has them too.
-  const walk = document.createTreeWalker(
-    root,
-    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
-    (node) =>
-      node instanceof Element
-        ? node.matches("[data-talk]")
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_SKIP
-        : NodeFilter.FILTER_ACCEPT,
+  const talks = useTalks();
+  if (!talks || talk?.session !== session) return null;
+  if (talk.turn !== "hearing" && talk.turn !== "sending") return null;
+  return (
+    <div
+      data-talk-turn
+      className="flex animate-in justify-end duration-150 fade-in"
+    >
+      <div className="flex min-h-10.5 max-w-[min(36rem,82%)] min-w-44 items-center rounded-2xl rounded-br-md border border-dashed border-human/50 px-4 py-2.5 text-[14px] leading-[1.55] text-muted-foreground">
+        {talk.turn === "hearing" ? <Voice level={talks.level} /> : talk.words}
+      </div>
+    </div>
   );
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    nodes.push([node as Text, all.length]);
-    all += node.nodeValue;
-  }
-  const from = all.lastIndexOf(words);
-  if (from < 0) return undefined;
-  const place = (index: number): [Text, number] => {
-    const [node, start] = nodes.findLast(([, start]) => start <= index)!;
-    return [node, index - start];
-  };
-  const range = new Range();
-  range.setStart(...place(from));
-  const [last, offset] = place(from + words.length - 1);
-  range.setEnd(last, offset + 1);
-  return range;
 }

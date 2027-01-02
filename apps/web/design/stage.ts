@@ -201,7 +201,8 @@ function show(clean = false) {
   try {
     localStorage.setItem("zerolux-theme", state.light!);
     for (const key of Object.keys(localStorage))
-      if (clean && key !== "zerolux-theme") localStorage.removeItem(key);
+      if (clean && !["zerolux-theme", LOOK].includes(key))
+        localStorage.removeItem(key);
     if (clean) sessionStorage.removeItem("design-account");
   } catch {}
   // A day under way has its tabs: one pinned, one in a room, others where one left them.
@@ -291,8 +292,24 @@ nav.innerHTML = groups
       `<h2>${title}</h2>${list.map(([words, path, s = "full"]) => `<button data-path="${path}" data-scenario="${s}">${words}</button>`).join("")}`,
   )
   .join("");
+/** The ways it can look, side by side on the same conversation. */
+const looks: [string, string][] = [
+  ["1 · Nella riga", "line"],
+  ["2 · Presenza", "presence"],
+  ["3 · La pagina si accende", "page"],
+  ["4 · Riquadro", "card"],
+];
+const LOOK = "zerolux-talk-look";
+// `/design?look=presence#/w/…` opens on that proposal.
+const wanted = new URLSearchParams(location.search).get("look");
+if (wanted) localStorage.setItem(LOOK, wanted);
+const lookNow = () => localStorage.getItem(LOOK) ?? "line";
+function drawLooks() {
+  for (const b of document.querySelectorAll<HTMLElement>("[data-look]"))
+    b.classList.toggle("on", b.dataset.look === lookNow());
+}
 $(".talks").innerHTML =
-  `<span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
+  `<span>Proposta</span><div class="seg looks">${looks.map(([words, what]) => `<button data-look="${what}">${words}</button>`).join("")}</div><i></i><span>Fai succedere</span>${talks.map(([words, what]) => `<button data-talk="${what}">${words}</button>`).join("")}`;
 const marks = { seen: "●", app: "◐", new: "○", no: "" };
 const says = {
   seen: "nell'app, provata con l'harness vero",
@@ -335,6 +352,13 @@ document.addEventListener("click", (event) => {
   const b = (event.target as HTMLElement).closest("button");
   if (!b) return;
   if (b.id === "again") return show(true);
+  if (b.dataset.look) {
+    localStorage.setItem(LOOK, b.dataset.look);
+    $<HTMLIFrameElement>(".frame iframe").contentWindow?.dispatchEvent(
+      new Event("talk-look"),
+    );
+    return drawLooks();
+  }
   if (b.dataset.talk) {
     const page = $<HTMLIFrameElement>(".frame iframe").contentWindow as
       | (Window & { designTalk?: (what: string) => void })
@@ -361,3 +385,4 @@ scenario.addEventListener("change", () => {
   show(true);
 });
 show(true);
+drawLooks();

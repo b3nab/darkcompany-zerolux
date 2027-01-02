@@ -15,7 +15,7 @@ export function ToLatest({
   onClick: () => void;
 }) {
   return (
-    <div className="sticky bottom-0 mx-auto h-0 max-w-3xl">
+    <div className="sticky bottom-(--room,0px) mx-auto h-0 max-w-3xl">
       <Button
         variant="outline"
         size="icon"

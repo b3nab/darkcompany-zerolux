@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link, useMatch, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import {
@@ -193,7 +193,10 @@ import type { HarnessNow } from "./harness";
 import { ModeChip, ModelChip, useControls } from "./HarnessControls";
 import { BudgetField } from "./Team";
 import { useInUse, useInTab } from "./strip";
-import { TalkButton, TalkRow, useReadMark, useTalkKeys } from "./talk";
+import { TalkButton, TalkRow, TalkTurn, useTalkKeys } from "./talk";
+import { PresenceDock } from "./talk-looks";
+import { useTalkLook } from "./talk-look";
+import { useReadMark } from "./read-mark";
 
 /** A picked image as the kernel takes it: its type and base64 bytes. */
 export const imageOf = (file: File) =>
@@ -507,8 +510,12 @@ export function SessionView({
   const voice = useVoice();
   // The agent's words, heard in its voice or the standard one.
   const listen = useListen(voiceSessionKey({ sessionId: session.id }));
-  useReadMark(session.id, () =>
-    document.querySelector(`[data-session-pane="${session.id}"]`),
+  const look = useTalkLook();
+  useReadMark(
+    session.id,
+    () => document.querySelector(`[data-session-pane="${session.id}"]`),
+    look === "page",
+    look === "presence",
   );
   // The new title while renaming.
   const [title, setTitle] = useState<string>();
@@ -1116,7 +1123,9 @@ export function SessionView({
   // New work follows at the bottom, as in a chat, while you are there; reading further up,
   // earlier work coming in above or anything changing size keeps your place.
   const reading = useReadingPlace(target === null, { more, load: earlier });
-  useLayoutEffect(reading.settle, [reading.settle, events]);
+  // What the box stands over at the end: open or closed the same, so nothing moves.
+  const [foot, setFoot] = useState(112);
+  useLayoutEffect(reading.settle, [reading.settle, events, foot]);
   // Earlier work is read until the point is in; then it is shown, marked for a moment.
   const reached = useRef<string>(undefined);
   useEffect(() => {
@@ -1384,7 +1393,8 @@ export function SessionView({
                 />
                 <div
                   ref={reading.scroller}
-                  className="min-h-0 flex-1 overflow-y-auto px-3 py-4 [overflow-anchor:none] md:px-6"
+                  className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 [overflow-anchor:none] md:px-6"
+                  style={{ "--room": `${foot}px` } as CSSProperties}
                   onScroll={reading.onScroll}
                 >
                   <LoadingEarlier
@@ -1563,104 +1573,111 @@ export function SessionView({
                         show={() => thread!.show(chapter.session_id)}
                       />
                     ))}
+                    {look === "page" && <TalkTurn session={session.id} />}
                   </div>
                   <ToLatest
                     shown={reading.away}
                     label="Back to the latest work"
                     onClick={reading.toLatest}
                   />
+                  <div aria-hidden className="h-(--room)" />
                 </div>
-                <SessionInput
-                  key={session.id}
-                  attachments={attachments}
-                  written={written}
-                  // The earliest one read is shown: what is before it in the record is read.
-                  earlier={more ? earlier : undefined}
-                  session={session}
-                  name={name}
-                  owner={access.write}
-                  working={working}
-                  own={!!ownCommand}
-                  busy={busy}
-                  perform={perform}
-                  thread={thread}
-                  main={
-                    thread
-                      ? mainSession(session, thread.actor, chat)
-                      : undefined
-                  }
-                  send={(text, mode, images) => {
-                    const after = events.length
-                      ? events[events.length - 1]!.at + 1
-                      : undefined;
-                    // To its agent, the kernel says which session took the words: that one shows.
-                    return thread && !thread.asked
-                      ? chat
-                          .inputAgent(thread.actor.id, text, {
-                            mode,
-                            images,
-                            shown: session.id,
-                            after,
-                          })
-                          .then((taken) => {
-                            if (taken.session.id !== session.id)
-                              thread.show(taken.session.id);
-                          })
-                      : chat.input(session.id, text, mode, images, after);
-                  }}
-                  control={control}
-                  run={async (text) =>
-                    void (await chat.runCommand(session.id, text))
-                  }
-                  interrupt={interrupt}
-                  usage={usage}
-                  harness={harness}
-                  fills={() => show("about")}
-                  ask={access.mine ? () => setAsking(true) : undefined}
-                  transcription={voice.available}
-                >
-                  {/* Said once: with the overview open, there. */}
-                  {pane !== "about" &&
-                    plan?.some((step) => step.status !== "done") && (
-                      <PlanBar steps={plan} />
-                    )}
-                  {!computer && kernelHost && session.owner_id === me?.id && (
-                    <SignedOut
-                      session={session}
-                      hostId={kernelHost.id}
-                      busy={busy}
-                      now={signIn === session.id}
-                    />
-                  )}
-                  <SessionQueue
-                    queue={waiting}
-                    steering={queue}
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+                  <SessionInput
+                    key={session.id}
+                    room={setFoot}
+                    attachments={attachments}
+                    written={written}
+                    // The earliest one read is shown: what is before it in the record is read.
+                    earlier={more ? earlier : undefined}
+                    session={session}
+                    name={name}
+                    owner={access.write}
+                    working={working}
+                    own={!!ownCommand}
                     busy={busy}
-                    error={refused}
-                    act={
-                      access.write
-                        ? {
-                            edit: (item, text) =>
-                              perform(() =>
-                                chat.editQueued(session.id, item.id, text),
-                              ),
-                            remove: (item) =>
-                              perform(() =>
-                                chat.removeQueued(session.id, item.id),
-                              ),
-                            send: (item) =>
-                              perform(() =>
-                                chat.sendQueued(session.id, item.id),
-                              ),
-                            order: (ids) =>
-                              perform(() => chat.reorderQueue(session.id, ids)),
-                            clear: () =>
-                              perform(() => chat.clearQueue(session.id)),
-                          }
+                    perform={perform}
+                    thread={thread}
+                    main={
+                      thread
+                        ? mainSession(session, thread.actor, chat)
                         : undefined
                     }
-                  />
-                </SessionInput>
+                    send={(text, mode, images) => {
+                      const after = events.length
+                        ? events[events.length - 1]!.at + 1
+                        : undefined;
+                      // To its agent, the kernel says which session took the words: that one shows.
+                      return thread && !thread.asked
+                        ? chat
+                            .inputAgent(thread.actor.id, text, {
+                              mode,
+                              images,
+                              shown: session.id,
+                              after,
+                            })
+                            .then((taken) => {
+                              if (taken.session.id !== session.id)
+                                thread.show(taken.session.id);
+                            })
+                        : chat.input(session.id, text, mode, images, after);
+                    }}
+                    control={control}
+                    run={async (text) =>
+                      void (await chat.runCommand(session.id, text))
+                    }
+                    interrupt={interrupt}
+                    usage={usage}
+                    harness={harness}
+                    fills={() => show("about")}
+                    ask={access.mine ? () => setAsking(true) : undefined}
+                    transcription={voice.available}
+                  >
+                    {/* Said once: with the overview open, there. */}
+                    {pane !== "about" &&
+                      plan?.some((step) => step.status !== "done") && (
+                        <PlanBar steps={plan} />
+                      )}
+                    {!computer && kernelHost && session.owner_id === me?.id && (
+                      <SignedOut
+                        session={session}
+                        hostId={kernelHost.id}
+                        busy={busy}
+                        now={signIn === session.id}
+                      />
+                    )}
+                    <SessionQueue
+                      queue={waiting}
+                      steering={queue}
+                      busy={busy}
+                      error={refused}
+                      act={
+                        access.write
+                          ? {
+                              edit: (item, text) =>
+                                perform(() =>
+                                  chat.editQueued(session.id, item.id, text),
+                                ),
+                              remove: (item) =>
+                                perform(() =>
+                                  chat.removeQueued(session.id, item.id),
+                                ),
+                              send: (item) =>
+                                perform(() =>
+                                  chat.sendQueued(session.id, item.id),
+                                ),
+                              order: (ids) =>
+                                perform(() =>
+                                  chat.reorderQueue(session.id, ids),
+                                ),
+                              clear: () =>
+                                perform(() => chat.clearQueue(session.id)),
+                            }
+                          : undefined
+                      }
+                    />
+                  </SessionInput>
+                </div>
               </section>
             </SidePanel>
             {!beside && shownPanel && (
@@ -1729,8 +1746,11 @@ function SessionInput({
   harness,
   ask,
   fills,
+  room,
   children,
 }: {
+  /** Told how much of the end of the conversation it stands over. */
+  room: (pixels: number) => void;
   /** Shows what fills its context. */
   fills?: () => void;
   harness: HarnessNow;
@@ -1789,7 +1809,7 @@ function SessionInput({
   const inUse = useRef(true);
   inUse.current = useInUse();
   useTalkKeys(session.id, () => inUse.current);
-  useTypeInto(box, session.id, owner);
+  useTypeInto(box, session.id, owner, false);
   const { picked, add, remove, error: imagesError } = attachments;
   const picker = useRef<HTMLInputElement>(null);
   const empty = !text.trim() && !picked.length;
@@ -1920,6 +1940,9 @@ function SessionInput({
     if (!done) return;
     going.forEach(({ url }) => remove(url));
   }
+  const look = useTalkLook();
+  // One talks, and writes, whichever one wants.
+  const talks = talk?.session === session.id;
   return (
     <Composer
       label={`Write to ${name}`}
@@ -2016,6 +2039,7 @@ function SessionInput({
       above={
         <>
           {children}
+          {talks && look === "presence" && <PresenceDock working={working} />}
           {suggestions.length > 0 && (
             <div
               role="group"
@@ -2156,10 +2180,13 @@ function SessionInput({
         </>
       }
       error={imagesError || refused}
+      compact
+      room={room}
       talk={{
-        on: talk?.session === session.id,
+        on: talks && (look === "line" || look === "page"),
+        busy: talks,
         start: owner && <TalkButton session={session.id} />,
-        row: <TalkRow />,
+        row: <TalkRow calm={look === "page"} />,
       }}
       send={() => void submit("queue")}
       // Into a turn or in place of it: there is none while only their command runs.
@@ -2327,6 +2354,7 @@ export function ContextMeter({
   return compact ? (
     <button
       type="button"
+      data-loud={full || undefined}
       onClick={compact}
       className="rounded-sm transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
     >
