@@ -919,8 +919,8 @@ function MessageBar({
   return (
     <div
       className={cn(
-        // Over the gap below, only while its words are pointed at: it takes no room of its own.
-        "relative z-10 -mb-6 flex h-6 w-fit items-center gap-1 bg-background opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:mb-0 pointer-coarse:opacity-100",
+        // Half of it over the gap below, half in room of its own: what comes next is never under it.
+        "relative z-10 -mb-3 flex h-6 w-fit items-center gap-1 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 pointer-coarse:mb-0 pointer-coarse:opacity-100",
         end && "self-end",
       )}
     >
