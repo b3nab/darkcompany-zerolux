@@ -282,6 +282,9 @@ class Fake:
 
 class Keeping(unittest.TestCase):
     def setUp(self):
+        voice = patch("telling.voiced", return_value=1.0)
+        voice.start()
+        self.addCleanup(voice.stop)
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name)
         self.now = [0.0]
