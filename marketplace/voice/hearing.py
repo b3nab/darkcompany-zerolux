@@ -1,9 +1,10 @@
 """Speech to text with the engine and model the workspace chose, kept loaded as it says.
 
 The model loads as an app opens its microphone (`prepare`), so a recording does not wait for it,
-and goes after the minutes chosen without use; one kept always loads as Voice starts. Every recording with any sound reaches the model, however short or quiet; with silence
-skipped, whisper.cpp and faster-whisper hear only the speech their voice activity detection
-finds. On a graphics card that fails, the same recording is heard again on the processor."""
+and goes after the minutes chosen without use; one kept always loads as Voice starts. Every
+recording with any sound reaches the model, however short or quiet; with silence skipped,
+whisper.cpp and faster-whisper hear only the speech their voice activity detection finds, and
+Cohere Transcribe only what has any. On a graphics card that fails, the same recording is heard again on the processor."""
 
 import io
 import os
@@ -297,6 +298,11 @@ class Ears:
             if not self.downloads.ready(model.id, model.files) and self.meanwhile():
                 return self.others.hear(audio, names, language or (None if config.language == "auto" else
                                                                    config.language), spoken)
+            if config.vad and config.engine == "transcribe.cpp":
+                self.ready()
+                if not self.loaded[0].spoken(audio):
+                    self.used = self.clock()
+                    return {"text": "", "language": None, "seconds": round(seconds, 2)}
             told = None
             if not language and config.language == "auto":
                 language = spoken if spoken in catalog.WHISPER else None

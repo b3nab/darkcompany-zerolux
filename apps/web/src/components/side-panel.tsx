@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ResizableHandle,
@@ -125,6 +125,9 @@ export function SidePanel({
   children: ReactNode;
 }) {
   const width = useWidth(id, size);
+  // Its own, not the kind's: the sizes are kept by it, and two of a kind in tabs or side by
+  // side would take each other's, one with a panel and one without, and break.
+  const group = useId();
   if (!wide)
     return (
       <div className={className}>
@@ -135,7 +138,7 @@ export function SidePanel({
   const content = (
     <ResizablePanel
       key="content"
-      id={`${id}-content`}
+      id={`${group}content`}
       minSize={360}
       className="flex min-h-0 min-w-0 flex-col"
     >
@@ -146,7 +149,7 @@ export function SidePanel({
     ? [
         <ResizablePanel
           key="panel"
-          id={`${id}-panel`}
+          id={`${group}panel`}
           defaultSize={width.kept}
           minSize={min}
           maxSize={max}
@@ -165,7 +168,7 @@ export function SidePanel({
     : [];
   return (
     <ResizablePanelGroup
-      id={id}
+      id={group}
       onLayoutChanged={width.keep}
       className="min-h-0 flex-1"
     >

@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -272,6 +273,9 @@ class Fake:
             return Fake.said, language or "Italian"
         return f"aspen {' '.join(vocabulary)}".strip(), language or "Italian"
 
+    def spoken(self, audio):
+        return bool(np.abs(audio).max() > 0.1)
+
     def memory(self):
         return 1000
 
@@ -330,6 +334,19 @@ class Keeping(unittest.TestCase):
         """The model chosen for every computer, which writes a few languages."""
         self.ears.configure(self.ears.default())
         return catalog.model(self.ears.config.model)
+
+    def test_a_sound_nobody_says_is_no_words_unless_silence_is_to_be_heard(self):
+        model = self.few()
+        self.have(model.id)
+        noise = np.full(16000, 0.05, dtype=np.float32)
+        self.assertEqual(self.ears.hear(noise, [])["text"], "")
+        # Nor does it bring another model in, for a language nobody spoke.
+        self.downloads.start = Mock()
+        self.assertEqual(self.ears.hear(noise, [], spoken="ru")["text"], "")
+        self.downloads.start.assert_not_called()
+        self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["text"], "aspen")
+        self.ears.configure(replace(self.ears.config, vad=False))
+        self.assertEqual(self.ears.hear(noise, [], spoken="it")["text"], "aspen")
 
     def test_the_first_choice_is_the_same_on_every_computer_and_writes_its_languages_alone(self):
         for platform, backends in (("windows-x86_64", ["cpu"]), ("linux-x86_64", ["cuda", "cpu"])):
