@@ -650,6 +650,168 @@ async fn ending_a_meeting_closes_its_room_and_keeps_its_conversation() {
     kernel.stop().await;
 }
 
+/// The room a person's way in leads to.
+fn room_of(ticket: &Value) -> String {
+    claims(ticket["token"].as_str().unwrap())["video"]["room"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn called_again_a_meeting_goes_on_with_its_conversation_and_its_agents_also_after_a_restart()
+{
+    let Some(mut kernel) = Kernel::start().await else {
+        return;
+    };
+    let owner = kernel.owner().await;
+    let meeting = kernel.start_meeting("Weekly").await;
+    let id = meeting["id"].as_str().unwrap().to_owned();
+    let chat = meeting["chat_id"].as_str().unwrap().to_owned();
+    let agent = kernel.agent("Birch").await;
+    let actor = agent.actor.as_ref().unwrap().id.clone();
+    for invited in [&actor, &owner] {
+        kernel
+            .post(
+                &format!("/meetings/{id}/invite"),
+                json!({ "actor_id": invited }),
+            )
+            .await;
+    }
+    kernel
+        .post(
+            &format!("/conversations/{chat}/messages"),
+            json!({ "id": Uuid::new_v4(), "text": "Until next week" }),
+        )
+        .await;
+    let call = async |kernel: &Kernel| -> Value {
+        kernel
+            .post("/meetings", json!({ "conversation_id": chat }))
+            .await["meeting"]
+            .clone()
+    };
+    // Live, it is the one there is.
+    assert_eq!(call(&kernel).await["started_at"], meeting["started_at"]);
+    kernel.post(&format!("/meetings/{id}/end"), json!({})).await;
+
+    let again = call(&kernel).await;
+    assert_eq!(again["id"], id.as_str());
+    assert_eq!(again["chat_id"], chat.as_str());
+    assert_eq!(again["ended_at"], Value::Null);
+    // Its agents come back; a person who never came is not waited for.
+    assert_eq!(again["invited"], json!([actor]));
+    assert_eq!(kernel.meetings().await.len(), 1);
+    let ticket = kernel
+        .post(&format!("/meetings/{id}/join"), json!({}))
+        .await;
+    // The room it was in closes, and the kernel is in the one it is in now.
+    let room = room_of(&ticket);
+    assert_ne!(room, kernel.room(&meeting));
+    kernel
+        .closed(&kernel.room(&meeting), Duration::from_secs(10))
+        .await;
+    let (inside, _events) = enter(&ticket).await;
+    kernel
+        .until(
+            &id,
+            |m| m.is_some_and(|m| m["participants"] == json!([owner])),
+            Duration::from_secs(30),
+        )
+        .await;
+    let (_, said) = kernel
+        .call(&format!("/conversations/{chat}/messages"), None, None)
+        .await;
+    assert_eq!(said["messages"][0]["text"], "Until next week");
+
+    // Left, it ends by itself, and after the kernel started again one goes back to it.
+    inside.close().await.unwrap();
+    kernel.restart().await;
+    kernel
+        .until(&id, |m| m.is_none(), Duration::from_secs(30))
+        .await;
+    kernel.closed(&room, Duration::from_secs(10)).await;
+    let back = call(&kernel).await;
+    assert_eq!(back["id"], id.as_str());
+    assert_eq!(back["chat_id"], chat.as_str());
+    assert_eq!(back["invited"], json!([actor]));
+
+    // An agent's session calls nobody.
+    let (status, _) = kernel
+        .call(
+            "/meetings",
+            Some(&agent.token),
+            Some(json!({ "conversation_id": chat })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    kernel.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn called_from_a_chat_its_agents_come_and_the_next_time_it_is_the_same_meeting() {
+    let Some(kernel) = Kernel::start().await else {
+        return;
+    };
+    let agent = kernel.agent("Cedar").await;
+    let actor = agent.actor.as_ref().unwrap().id.clone();
+    let chat = kernel
+        .post(
+            "/conversations",
+            json!({"kind":"group","title":"Launch","members":[
+                {"actor_id":actor,"session_id":agent.session.id}]}),
+        )
+        .await["conversation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let call = async || {
+        kernel
+            .post("/meetings", json!({ "conversation_id": chat }))
+            .await["meeting"]
+            .clone()
+    };
+    // Called twice at once, it is one meeting.
+    let (one, other) = tokio::join!(call(), call());
+    assert_eq!(one["id"], other["id"]);
+    assert_eq!(one["title"], "Launch");
+    assert_eq!(one["conversation_id"], chat.as_str());
+    assert_ne!(one["chat_id"], chat.as_str());
+    assert_eq!(one["invited"], json!([actor]));
+    // What is said there reaches its agent with the session it has in the chat.
+    let said = kernel
+        .post(
+            &format!(
+                "/conversations/{}/messages",
+                one["chat_id"].as_str().unwrap()
+            ),
+            json!({ "id": Uuid::new_v4(), "text": "Are you there?" }),
+        )
+        .await;
+    assert_eq!(
+        said["deliveries"][0]["session_id"],
+        agent.session.id.as_str()
+    );
+
+    let id = one["id"].as_str().unwrap();
+    kernel.post(&format!("/meetings/{id}/end"), json!({})).await;
+    let again = call().await;
+    assert_eq!(again["id"], one["id"]);
+    assert_eq!(again["chat_id"], one["chat_id"]);
+    // One of its own, with a name, stands apart.
+    let apart = kernel
+        .post(
+            "/meetings",
+            json!({ "title": "Apart", "conversation_id": chat }),
+        )
+        .await["meeting"]
+        .clone();
+    assert_ne!(apart["id"], one["id"]);
+    assert_eq!(apart["invited"], json!([]));
+    let (status, _) = kernel.call("/meetings", None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    kernel.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restarted_kernel_ends_the_meetings_nobody_is_in_and_goes_back_into_the_others() {
     let Some(mut kernel) = Kernel::start().await else {

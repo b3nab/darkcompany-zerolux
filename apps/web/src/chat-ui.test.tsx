@@ -1274,25 +1274,6 @@ const files = (overrides: Partial<Files> = {}): Files => ({
   ...overrides,
 });
 
-test("a chat's Meet opens a meeting for that chat, titled after it", () => {
-  const html = render(
-    <MemoryRouter initialEntries={[`/meetings?chat=${group.id}`]}>
-      <Meetings
-        workspace={workspace}
-        chat={fakeChat()}
-        owner={actors[0]!}
-        owns
-        capabilities={["meetings-v1"]}
-        busy={false}
-        perform={perform}
-        hire={() => {}}
-        storage={files()}
-      />
-    </MemoryRouter>,
-  );
-  expect(html).toMatch(/<input[^>]*name="title"[^>]*value="General"/);
-});
-
 test("beside a chat: its members, without task controls", () => {
   const html = renderToStaticMarkup(
     <ChatAbout

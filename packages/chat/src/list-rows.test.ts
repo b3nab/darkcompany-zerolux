@@ -1,11 +1,6 @@
 import { expect, test } from "bun:test";
 import { chatWith } from "./chat";
-import {
-  endedMeetingChats,
-  listRows,
-  listSections,
-  waitingRows,
-} from "./list-rows";
+import { listRows, listSections, waitingRows } from "./list-rows";
 import type { Actor } from "./client";
 import type { Approval, ChatSession, Conversation } from "./chat";
 import type { Meeting } from "./meetings";
@@ -190,10 +185,6 @@ test("an ended meeting's chat is out of the list and among the ended ones, the l
       .map((row) => row.key)
       .sort(),
   ).toEqual(["chat:call", "chat:team"]);
-  expect(endedMeetingChats(conversations, live).map((c) => c.id)).toEqual([
-    "review",
-    "standup",
-  ]);
 });
 
 test("a chat of two is with its agent, or with the other person", () => {

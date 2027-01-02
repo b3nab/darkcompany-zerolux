@@ -715,11 +715,11 @@ export default function ChatScreen() {
                       }),
                     false,
                   )
-                : thread || conversation.kind === "meeting"
+                : thread
                   ? null
                   : tool(
                       PhoneIcon,
-                      "Meet",
+                      conversation.kind === "meeting" ? "Call again" : "Call",
                       () =>
                         router.push({
                           pathname: "/meetings",

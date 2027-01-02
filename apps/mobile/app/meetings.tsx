@@ -23,9 +23,10 @@ import type { LucideIcon } from "lucide-react-native";
 import { useCSSVariable } from "uniwind";
 import {
   activeActors,
-  ago,
-  endedMeetingChats,
+  chatPreview,
   errorMessage,
+  listChats,
+  liveMeeting,
   liveSessions,
   mayEnd,
   useMeetings,
@@ -42,7 +43,6 @@ import type {
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useActionSheet } from "@/components/action-menu";
 import { ActorMark } from "@/components/member";
-import { Eyebrow } from "@/components/meter";
 import { Screen } from "@/components/screen";
 import { Button } from "@/components/ui/button";
 import { Text } from "@/components/ui/text";
@@ -63,17 +63,27 @@ export default function Meetings() {
   const meetings = useMeetings(ready, url);
   const roomId = (ready && params.room) || undefined;
   const actor = (id: string) => workspace?.actors.find((a) => a.id === id);
-  const enter = (id: string) => router.setParams({ room: id });
+  const enter = (id: string) => router.setParams({ room: id, chat: undefined });
+  const from = chat.conversations.find((c) => c.id === params.chat);
   if (!roomId)
-    return (
+    return from && ready ? (
+      <Calling from={from} meetings={meetings} enter={enter} />
+    ) : (
       <Lobby
-        // A chat's Meet opens the lobby for that chat: its meeting belongs to it.
-        from={chat.conversations.find((c) => c.id === params.chat)}
         conversations={chat.conversations}
         ready={ready}
         meetings={meetings}
         actor={actor}
         enter={enter}
+        line={(c) =>
+          chatPreview(
+            c,
+            chat.conversations,
+            chat.sessions,
+            (id) => actor(id)?.name ?? "someone",
+            me?.id,
+          ).text
+        }
       />
     );
   return (
@@ -106,153 +116,265 @@ export default function Meetings() {
   );
 }
 
-function Lobby({
+/** Rings as one comes to it from a chat: nothing else is asked. */
+function Calling({
   from,
+  meetings,
+  enter,
+}: {
+  from: Conversation;
+  meetings: MeetingList;
+  enter: (id: string) => void;
+}) {
+  const [error, setError] = useState("");
+  const called = useRef(false);
+  useEffect(() => {
+    if (called.current) return;
+    called.current = true;
+    meetings.call(from.id).then(
+      (meeting) => enter(meeting.id),
+      (e: unknown) => setError(errorMessage(e)),
+    );
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <Screen back title={from.title}>
+      <Text
+        className={cn(
+          "pt-40 text-center text-[16px]",
+          error ? "text-destructive" : "text-muted-foreground",
+        )}
+      >
+        {error || "Calling…"}
+      </Text>
+    </Screen>
+  );
+}
+
+/**
+ * The meetings one has, each a place to go back to: its conversation and its agents stay, and a
+ * call goes on in it whenever one wants. A new one stands apart.
+ */
+function Lobby({
   conversations,
   ready,
   meetings,
   actor,
   enter,
+  line,
 }: {
-  from?: { id: string; title: string };
   conversations: Conversation[];
   ready: boolean;
   meetings: MeetingList;
   actor: (id: string) => Actor | undefined;
   enter: (id: string) => void;
+  /** The last words said in one. */
+  line: (conversation: Conversation) => string;
 }) {
   const { me } = useMe();
   const router = useRouter();
-  const faint = String(useCSSVariable("--color-faint"));
-  const [title, setTitle] = useState(from?.title ?? "");
-  const [busy, setBusy] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState<string>();
   const [error, setError] = useState("");
   // Once the live ones are listed: before that, the chat of one would read as ended.
-  const past =
+  const all =
     ready && !meetings.loaded
       ? []
-      : endedMeetingChats(conversations, meetings.meetings);
-  async function start() {
-    setBusy(true);
+      : listChats(conversations, "groups").filter((c) => c.kind === "meeting");
+  const live = (c: Conversation) => liveMeeting(meetings.meetings, c.id);
+  const now = all.filter(live);
+  const rows = [...now, ...all.filter((c) => !live(c))];
+  async function open(key: string, work: () => Promise<Meeting>) {
+    setBusy(key);
+    setError("");
     try {
-      const meeting = await meetings.start(
-        title.trim() || from?.title || `${me?.name ?? "Your"}'s meeting`,
-        from?.id ?? null,
-      );
-      enter(meeting.id);
+      enter((await work()).id);
     } catch (e) {
       setError(errorMessage(e));
-      setBusy(false);
     }
+    // The list may stay where it is while one is in the room, and come back after.
+    setBusy(undefined);
   }
   return (
-    <Screen back title="Meetings" subtitle={from && `For ${from.title}`}>
+    <Screen
+      back
+      title="Meetings"
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!ready}
+          onPress={() => setMaking(!making)}
+        >
+          <Text>New</Text>
+        </Button>
+      }
+    >
       <KeyboardAwareLegendList
         style={{ flex: 1 }}
-        data={meetings.meetings}
-        estimatedItemSize={80}
+        data={rows}
+        // What a row says of itself changes with the live ones.
+        extraData={[meetings.meetings, busy]}
+        estimatedItemSize={76}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20 }}
+        contentContainerStyle={{
+          paddingTop: 8,
+          paddingBottom: 32,
+          paddingLeft: 16,
+          paddingRight: 16,
+        }}
         ListHeaderComponent={
-          <View className="gap-6 pb-2.5">
-            <View className="gap-2">
-              <TextInput
-                value={title}
-                onChangeText={setTitle}
-                editable={ready}
-                accessibilityState={{ disabled: !ready }}
-                placeholder="Weekly sync"
-                accessibilityLabel="Meeting title"
-                className="min-h-11 rounded-xl border border-input bg-background px-3.5 font-sans text-[16px] text-foreground placeholder:text-muted-foreground"
-              />
-              <Button disabled={!ready || busy} onPress={() => void start()}>
-                <Text>Start a meeting</Text>
-              </Button>
-            </View>
-            {error || meetings.error ? (
-              <Text className="text-[15px] text-destructive">
-                {error || meetings.error}
-              </Text>
-            ) : null}
-            <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
-          </View>
-        }
-        renderItem={({ item: meeting }) => (
-          <View
-            key={meeting.id}
-            className="mb-2.5 flex-row items-center gap-3 rounded-[22px] border border-border bg-card p-4"
-          >
-            <View className="flex-1 gap-0.5">
-              <Text className="text-[15px] font-semibold" numberOfLines={1}>
-                {meeting.title}
-              </Text>
-              <Text
-                className="text-[13.5px] text-muted-foreground"
-                numberOfLines={1}
-              >
-                {meeting.participants
-                  .map((id) => actor(id)?.name ?? "someone")
-                  .join(", ")}{" "}
-                · started {ago(meeting.started_at)}
-              </Text>
-            </View>
-            <Button size="sm" onPress={() => enter(meeting.id)}>
-              <Text>Join</Text>
-            </Button>
-          </View>
-        )}
-        ListEmptyComponent={
-          <Text className="text-[15px] text-muted-foreground">
-            {ready
-              ? "No meeting right now."
-              : "This kernel has no meeting rooms yet."}
-          </Text>
-        }
-        ListFooterComponent={
-          past.length ? (
-            <View
-              className={cn(
-                "gap-2.5",
-                meetings.meetings.length ? "pt-3.5" : "pt-6",
-              )}
-            >
-              <Eyebrow>Past meetings</Eyebrow>
-              {past.map((c) => (
-                <Pressable
-                  key={c.id}
-                  accessibilityRole="link"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/chat/[id]",
-                      params: { id: c.id },
-                    })
-                  }
-                  className="flex-row items-center gap-3 rounded-[22px] border border-border bg-card p-4 active:opacity-60"
-                >
-                  <MessagesSquareIcon
-                    color={faint}
-                    size={17}
-                    strokeWidth={1.8}
+          making || (meetings.loaded && !all.length) || error ? (
+            <View className="gap-3 pb-4">
+              {making || !all.length ? (
+                <View className="flex-row gap-2">
+                  <TextInput
+                    autoFocus={making}
+                    value={title}
+                    onChangeText={setTitle}
+                    editable={ready}
+                    accessibilityState={{ disabled: !ready }}
+                    placeholder="What it is about"
+                    accessibilityLabel="What it is about"
+                    className="min-h-11 flex-1 rounded-xl border border-input bg-background px-3.5 font-sans text-[16px] text-foreground placeholder:text-muted-foreground"
                   />
-                  <Text
-                    numberOfLines={1}
-                    className="min-w-0 flex-1 text-[15px] font-medium"
+                  <Button
+                    className="h-11"
+                    disabled={!ready || !!busy}
+                    onPress={() =>
+                      void open("new", () =>
+                        meetings.start(
+                          title.trim() || `${me?.name ?? "Your"}'s meeting`,
+                        ),
+                      )
+                    }
                   >
-                    {c.title}
-                  </Text>
-                  {c.last_message ? (
-                    <Text className="text-[13.5px] text-muted-foreground">
-                      {ago(c.last_message.created_at)}
-                    </Text>
-                  ) : null}
-                </Pressable>
-              ))}
+                    <Text>Start</Text>
+                  </Button>
+                </View>
+              ) : null}
+              {error || meetings.error ? (
+                <Text className="text-[15px] text-destructive">
+                  {error || meetings.error}
+                </Text>
+              ) : null}
             </View>
           ) : null
         }
+        renderItem={({ item: c, index }) => {
+          const meeting = live(c);
+          const others = c.members
+            .map((m) => m.actor_id)
+            .filter((id) => id !== me?.id);
+          return (
+            <View className="min-h-19 flex-row items-center gap-3">
+              <Pressable
+                accessibilityRole="link"
+                onPress={() =>
+                  meeting
+                    ? enter(meeting.id)
+                    : router.push({
+                        pathname: "/chat/[id]",
+                        params: { id: c.id },
+                      })
+                }
+                className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-60"
+              >
+                <Faces ids={others} actor={actor} />
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text className="text-[16px] font-medium" numberOfLines={1}>
+                    {c.title}
+                  </Text>
+                  <Text
+                    className="text-[14px] text-muted-foreground"
+                    numberOfLines={1}
+                  >
+                    {meeting
+                      ? `${meeting.participants.map((id) => (id === me?.id ? "you" : (actor(id)?.name ?? "someone"))).join(", ")} in the room`
+                      : line(c) ||
+                        others
+                          .map((id) => actor(id)?.name ?? "someone")
+                          .join(", ") ||
+                        "Just you"}
+                  </Text>
+                </View>
+              </Pressable>
+              <Button
+                size="sm"
+                className="h-10"
+                // The one to go back to first is the one that stands out.
+                variant={
+                  meeting || (!now.length && index === 0)
+                    ? "default"
+                    : "outline"
+                }
+                disabled={!ready || !!busy}
+                accessibilityLabel={
+                  meeting ? `Join ${c.title}` : `Call ${c.title} again`
+                }
+                onPress={() =>
+                  meeting
+                    ? enter(meeting.id)
+                    : void open(c.id, () => meetings.call(c.id))
+                }
+              >
+                <Text>
+                  {busy === c.id ? "Calling…" : meeting ? "Join" : "Call again"}
+                </Text>
+              </Button>
+            </View>
+          );
+        }}
+        ListEmptyComponent={
+          ready ? null : (
+            <Text className="text-[15px] text-muted-foreground">
+              Meetings unavailable
+            </Text>
+          )
+        }
       />
     </Screen>
+  );
+}
+
+/** Who is in it, as many as its place has room for. */
+function Faces({
+  ids,
+  actor,
+}: {
+  ids: string[];
+  actor: (id: string) => Actor | undefined;
+}) {
+  const all = [...new Set(ids)];
+  const shown = all.slice(0, all.length > 2 ? 1 : 2);
+  return (
+    <View className="w-14 flex-row">
+      {shown.map((id, at) => {
+        const a = actor(id);
+        return (
+          <View key={id} style={{ marginLeft: at ? -8 : 0 }}>
+            <ActorMark
+              kind={a?.kind ?? "agent"}
+              name={a?.name ?? "?"}
+              size="sm"
+            />
+          </View>
+        );
+      })}
+      {all.length > shown.length ? (
+        <View
+          style={{ marginLeft: -8 }}
+          className="size-8 items-center justify-center rounded-full bg-muted"
+        >
+          <Text className="text-[12px] text-muted-foreground">
+            +{all.length - shown.length}
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 }
 

@@ -22,8 +22,8 @@ use livekit::{
     },
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Set,
     sea_query::{Expr, OnConflict},
 };
 use serde::Serialize;
@@ -172,6 +172,8 @@ impl Store {
         id: &str,
         title: &str,
         from: Option<&str>,
+        // The agents of the chat it is started from come too.
+        agents: bool,
         room: &str,
     ) -> Result<Record> {
         self.require_onboarding().await?;
@@ -212,19 +214,164 @@ impl Store {
             conversation_id: Set(chat.clone()),
             from_conversation_id: Set(from.map(str::to_owned)),
             title: Set(title),
-            started_by: Set(me),
+            started_by: Set(me.clone()),
             started_at: Set(now),
             ended_at: Set(None),
             room: Set(room.to_owned()),
         }
         .insert(&tx)
         .await?;
+        if let Some(from) = from.filter(|_| agents) {
+            self.bring_agents_in(&tx, &row, from, &me).await?;
+        }
         self.conversation_event(&tx, "conversation.changed", &chat, json!({}))
             .await?;
         self.meeting_event_in(&tx, id).await?;
         let record = self.record_in(&tx, row).await?;
         tx.commit().await?;
         Ok(record)
+    }
+
+    /// The meeting a chat is of, or the last one called from it, live or ended.
+    async fn held_from(&self, who: &ChatIdentity, chat: &str) -> Result<Option<Record>> {
+        let tx = self.read().await?;
+        self.person_in(&tx, who).await?;
+        self.access_in(&tx, who, chat).await?;
+        let row = meetings::Entity::find()
+            .filter(meetings::Column::WorkspaceId.eq(&self.workspace))
+            .filter(
+                Condition::any()
+                    .add(meetings::Column::ConversationId.eq(chat))
+                    .add(meetings::Column::FromConversationId.eq(chat)),
+            )
+            // A meeting called from another's chat never stands for that one.
+            .order_by_desc(meetings::Column::ConversationId.eq(chat))
+            .order_by_desc(meetings::Column::StartedAt)
+            .order_by_desc(meetings::Column::Id)
+            .one(&tx)
+            .await?;
+        Ok(match row {
+            Some(row) => Some(self.record_in(&tx, row).await?),
+            None => None,
+        })
+    }
+
+    /// An ended meeting goes on, in a new `room`: its conversation is the same, and the agents
+    /// in it come back. Whoever calls is who started it this time.
+    async fn reopen_meeting(&self, who: &ChatIdentity, id: &str, room: &str) -> Result<Record> {
+        let tx = self.write().await?;
+        self.person_in(&tx, who).await?;
+        let me = who.actor()?.to_owned();
+        meetings::Entity::update_many()
+            .col_expr(meetings::Column::EndedAt, Expr::value(None::<i64>))
+            .col_expr(meetings::Column::StartedAt, Expr::value(now_ms()))
+            .col_expr(meetings::Column::StartedBy, Expr::value(me.as_str()))
+            .col_expr(meetings::Column::Room, Expr::value(room))
+            .filter(meetings::Column::WorkspaceId.eq(&self.workspace))
+            .filter(meetings::Column::Id.eq(id))
+            .exec(&tx)
+            .await?;
+        let row = self.meeting_row_in(&tx, id).await?;
+        // Whom it waited for the last time is not waited for now.
+        meeting_invites::Entity::delete_many()
+            .filter(meeting_invites::Column::WorkspaceId.eq(&self.workspace))
+            .filter(meeting_invites::Column::MeetingId.eq(id))
+            .exec(&tx)
+            .await?;
+        self.bring_agents_in(&tx, &row, &row.conversation_id, &me)
+            .await?;
+        self.meeting_event_in(&tx, id).await?;
+        let record = self.record_in(&tx, row).await?;
+        tx.commit().await?;
+        Ok(record)
+    }
+
+    /// The agents of `chat` are brought into the meeting, as members of its conversation with
+    /// the session they are in the chat with.
+    async fn bring_agents_in<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        meeting: &meetings::Model,
+        chat: &str,
+        by: &str,
+    ) -> Result<()> {
+        let members = conversation_members::Entity::find()
+            .filter(conversation_members::Column::WorkspaceId.eq(&self.workspace))
+            .filter(conversation_members::Column::ConversationId.eq(chat))
+            .all(db)
+            .await?;
+        let agents: HashSet<String> = actors::Entity::find()
+            .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+            .filter(actors::Column::Kind.eq("agent"))
+            .filter(actors::Column::Archived.eq(false))
+            .filter(actors::Column::Id.is_in(members.iter().map(|member| &member.actor_id)))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|agent| agent.id)
+            .collect();
+        for member in members {
+            if !agents.contains(&member.actor_id) {
+                continue;
+            }
+            if chat != meeting.conversation_id {
+                conversation_members::ActiveModel {
+                    workspace_id: Set(self.workspace.clone()),
+                    conversation_id: Set(meeting.conversation_id.clone()),
+                    actor_id: Set(member.actor_id.clone()),
+                    session_id: Set(member.session_id),
+                }
+                .insert(db)
+                .await?;
+            }
+            meeting_invites::ActiveModel {
+                workspace_id: Set(self.workspace.clone()),
+                meeting_id: Set(meeting.id.clone()),
+                actor_id: Set(member.actor_id),
+                invited_by: Set(by.to_owned()),
+                invited_at: Set(now_ms()),
+            }
+            .insert(db)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// What a meeting called from a chat is called: as the chat, or, where it has no title,
+    /// as who else is in it.
+    async fn called(&self, who: &ChatIdentity, chat: &str) -> Result<String> {
+        let row = conversations::Entity::find_by_id(self.key(chat))
+            .one(&self.db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        if !row.title.trim().is_empty() {
+            return Ok(row.title);
+        }
+        let members: Vec<String> = conversation_members::Entity::find()
+            .filter(conversation_members::Column::WorkspaceId.eq(&self.workspace))
+            .filter(conversation_members::Column::ConversationId.eq(chat))
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|member| member.actor_id)
+            .collect();
+        let named = actors::Entity::find()
+            .filter(actors::Column::WorkspaceId.eq(&self.workspace))
+            .filter(actors::Column::Id.is_in(members))
+            .order_by_asc(actors::Column::Name)
+            .all(&self.db)
+            .await?;
+        let me = who.actor()?;
+        let others: Vec<&str> = named
+            .iter()
+            .filter(|actor| actor.id != me)
+            .map(|actor| actor.name.as_str())
+            .collect();
+        Ok(if others.is_empty() {
+            named.into_iter().map(|actor| actor.name).collect()
+        } else {
+            others.join(", ")
+        })
     }
 
     /// The live meetings, the latest first; for the kernel itself without `who`.
@@ -355,8 +502,14 @@ impl Store {
     }
 
     /// Ends a meeting: by whoever started it or the workspace's owner, or by the kernel
-    /// without `who`. Its conversation stays. Ending an ended meeting changes nothing.
-    pub(crate) async fn end_meeting(&self, who: Option<&ChatIdentity>, id: &str) -> Result<Record> {
+    /// without `who`. Its conversation stays. Ending an ended meeting changes nothing, nor, with
+    /// the `room` it was in, one that goes on in another since.
+    pub(crate) async fn end_meeting(
+        &self,
+        who: Option<&ChatIdentity>,
+        id: &str,
+        room: Option<&str>,
+    ) -> Result<Record> {
         if let Some(who) = who {
             let row = self.meeting_row_in(&self.db, id).await?;
             if who.actor_id.as_deref() != Some(row.started_by.as_str())
@@ -374,6 +527,9 @@ impl Store {
             .filter(meetings::Column::WorkspaceId.eq(&self.workspace))
             .filter(meetings::Column::Id.eq(id))
             .filter(meetings::Column::EndedAt.is_null())
+            .apply_if(room, |query, room| {
+                query.filter(meetings::Column::Room.eq(room))
+            })
             .exec(&tx)
             .await?;
         if ended.rows_affected > 0 {
@@ -451,6 +607,8 @@ struct Inner {
     /// Wakes the publisher of notices.
     changed: Arc<Notify>,
     listeners: std::sync::Mutex<HashMap<String, Listener>>,
+    /// One call from a chat at a time: two people who call at once are in the same meeting.
+    calling: tokio::sync::Mutex<()>,
     /// Set as the kernel stops, under the listeners' lock: no room is entered after.
     stopping: std::sync::atomic::AtomicBool,
     /// What meetings reach the rest of ZeroLux through: Voice, and the sessions to wake.
@@ -459,6 +617,8 @@ struct Inner {
 
 /// The kernel in one meeting's room, who it sees there, and its agents' voices.
 struct Listener {
+    /// A meeting that goes on after it ended is in another room.
+    room: String,
     participants: Vec<String>,
     stop: watch::Sender<bool>,
     task: Option<JoinHandle<()>>,
@@ -480,6 +640,7 @@ impl Meetings {
             livekit,
             changed,
             listeners: Default::default(),
+            calling: Default::default(),
             stopping: Default::default(),
             runtime: Default::default(),
         }))
@@ -520,7 +681,6 @@ impl Meetings {
             .collect())
     }
 
-    /// Opens the room first: a meeting is saved only with a room to enter.
     pub async fn start(
         &self,
         who: &ChatIdentity,
@@ -529,23 +689,69 @@ impl Meetings {
     ) -> anyhow::Result<Meeting> {
         let id = Uuid::new_v4().to_string();
         let room = meeting_room(self.0.store.workspace_id(), &id);
-        self.0.livekit.create_room(&room).await?;
-        let record = match self
-            .0
-            .store
-            .start_meeting(who, &id, title, from, &room)
-            .await
-        {
+        self.opened(
+            &room,
+            self.0
+                .store
+                .start_meeting(who, &id, title, from, false, &room),
+        )
+        .await
+    }
+
+    /// A person calls from a chat. A meeting's own goes on where it was: the same meeting, its
+    /// conversation, its agents. Any other chat's is the last one called from it, or its first.
+    pub async fn call(&self, who: &ChatIdentity, chat: &str) -> anyhow::Result<Meeting> {
+        let _one = self.0.calling.lock().await;
+        let store = &self.0.store;
+        match store.held_from(who, chat).await? {
+            Some(held) if held.row.ended_at.is_none() => Ok(self.shown(held)),
+            Some(held) => {
+                let id = held.row.id;
+                // Another room: the one it was in may still be closing.
+                let room = meeting_room(store.workspace_id(), &format!("{id}-{}", now_ms()));
+                self.opened(&room, store.reopen_meeting(who, &id, &room))
+                    .await
+            }
+            None => {
+                let id = Uuid::new_v4().to_string();
+                let room = meeting_room(store.workspace_id(), &id);
+                let title = store.called(who, chat).await?;
+                self.opened(
+                    &room,
+                    store.start_meeting(who, &id, &title, Some(chat), true, &room),
+                )
+                .await
+            }
+        }
+    }
+
+    /// Opens the room first: a meeting is saved only with a room to enter.
+    async fn opened(
+        &self,
+        room: &str,
+        saved: impl Future<Output = Result<Record>>,
+    ) -> anyhow::Result<Meeting> {
+        self.0.livekit.create_room(room).await?;
+        let record = match saved.await {
             Ok(record) => record,
             Err(error) => {
-                if let Err(close) = self.0.livekit.delete_room(&room).await {
+                if let Err(close) = self.0.livekit.delete_room(room).await {
                     tracing::warn!(error = format!("{close:#}"), "A meeting's room stayed open");
                 }
                 return Err(error.into());
             }
         };
-        self.listen(&id, &room, &record.row.conversation_id);
+        self.listen(&record.row.id, room, &record.row.conversation_id);
         Ok(self.shown(record))
+    }
+
+    /// Who listens in a meeting's `room`, taken from there.
+    fn unheard(&self, id: &str, room: &str) -> Option<Listener> {
+        let mut listeners = self.0.listeners.lock().expect("listeners");
+        if listeners.get(id)?.room != room {
+            return None;
+        }
+        listeners.remove(id)
     }
 
     /// A person's way into a live meeting's room.
@@ -569,8 +775,8 @@ impl Meetings {
     /// Ends a meeting for whoever started it or the owner: the kernel leaves its room, then
     /// closes it. Asked again, it closes the room again.
     pub async fn end(&self, who: &ChatIdentity, id: &str) -> anyhow::Result<Meeting> {
-        let record = self.0.store.end_meeting(Some(who), id).await?;
-        let listener = self.0.listeners.lock().expect("listeners").remove(id);
+        let record = self.0.store.end_meeting(Some(who), id, None).await?;
+        let listener = self.unheard(id, &record.row.room);
         for task in listener.into_iter().flat_map(Listener::stopped) {
             let _ = task.await;
         }
@@ -645,8 +851,14 @@ impl Meetings {
     /// invited agents enter with it, to speak.
     fn listen(&self, id: &str, room: &str, chat: &str) {
         let mut listeners = self.0.listeners.lock().expect("listeners");
-        if listeners.contains_key(id) || self.0.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.0.stopping.load(std::sync::atomic::Ordering::SeqCst) {
             return;
+        }
+        match listeners.get(id) {
+            Some(listener) if listener.room == room => return,
+            // The room it was in before is left.
+            Some(listener) => drop(listener.stop.send_replace(true)),
+            None => {}
         }
         let (stop, stopped) = watch::channel(false);
         let meeting = Arc::new(Heard {
@@ -663,6 +875,7 @@ impl Meetings {
         listeners.insert(
             id.to_owned(),
             Listener {
+                room: room.to_owned(),
                 participants: Vec::new(),
                 stop,
                 task: Some(task),
@@ -738,7 +951,7 @@ impl Meetings {
                 .into_keys()
                 .map(|identity| identity.0)
                 .collect();
-            self.seen(id, actors_of(identities.iter().map(String::as_str)))
+            self.seen(id, room, actors_of(identities.iter().map(String::as_str)))
                 .await;
             if self.someone(&identities).await {
                 alone_since = None;
@@ -1058,11 +1271,13 @@ impl Meetings {
     }
 
     /// Who the kernel sees in the room now; a change reaches the people.
-    async fn seen(&self, id: &str, participants: Vec<String>) {
+    async fn seen(&self, id: &str, room: &str, participants: Vec<String>) {
         {
             let mut listeners = self.0.listeners.lock().expect("listeners");
             match listeners.get_mut(id) {
-                Some(listener) if listener.participants != participants => {
+                Some(listener)
+                    if listener.room == room && listener.participants != participants =>
+                {
                     listener.participants = participants;
                 }
                 _ => return,
@@ -1076,11 +1291,11 @@ impl Meetings {
 
     /// No person left: the meeting ends, as with `end`, and its room closes.
     async fn ended_alone(&self, id: &str, room: &str) -> bool {
-        if let Err(error) = self.0.store.end_meeting(None, id).await {
+        if let Err(error) = self.0.store.end_meeting(None, id, Some(room)).await {
             tracing::warn!(error = format!("{error:#}"), "A meeting did not end");
             return false;
         }
-        let listener = self.0.listeners.lock().expect("listeners").remove(id);
+        let listener = self.unheard(id, room);
         // Its agents leave the room before it closes; this task is the listener's own.
         if let Some(voices) = listener.and_then(|listener| listener.stopped().nth(1)) {
             let _ = voices.await;

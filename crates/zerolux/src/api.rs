@@ -3499,7 +3499,9 @@ async fn livekit_token(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartMeeting {
-    title: String,
+    /// None to call from `conversation_id`: the meeting it is of, or had, goes on.
+    #[serde(default)]
+    title: Option<String>,
     #[serde(default)]
     conversation_id: Option<String>,
 }
@@ -3560,11 +3562,15 @@ async fn start_meeting(
     Extension(who): Extension<ChatIdentity>,
     ChatJson(input): ChatJson<StartMeeting>,
 ) -> Result<impl IntoResponse, ApiFailure> {
-    let meeting = runtime(&state)?
-        .meetings
-        .start(&who, &input.title, input.conversation_id.as_deref())
-        .await
-        .map_err(runtime_error)?;
+    let meetings = &runtime(&state)?.meetings;
+    let meeting = match (input.title, input.conversation_id) {
+        (None, Some(chat)) => meetings.call(&who, &chat).await,
+        (title, from) => {
+            let title = title.unwrap_or_default();
+            meetings.start(&who, &title, from.as_deref()).await
+        }
+    }
+    .map_err(runtime_error)?;
     Ok((StatusCode::CREATED, Json(json!({ "meeting": meeting }))))
 }
 

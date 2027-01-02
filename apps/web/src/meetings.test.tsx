@@ -174,6 +174,15 @@ function kernel(state: {
     const method = init?.method ?? "GET";
     const path = new URL(url).pathname.slice("/api".length);
     calls.push(`${method} ${path}`);
+    if (path === "/meetings" && method === "POST") {
+      // Called from a chat, its meeting goes on.
+      const { conversation_id } = JSON.parse(String(init?.body)) as {
+        conversation_id: string;
+      };
+      calls.push(`called ${conversation_id}`);
+      state.live = [meeting({ id: "m-again", chat_id: "c-meeting" })];
+      return Response.json({ meeting: state.live[0] });
+    }
     if (path === "/meetings") return Response.json({ meetings: state.live });
     if (path.endsWith("/join"))
       return Response.json({ url: "ws://192.0.2.10:7880", token: "t" });
@@ -527,6 +536,35 @@ test("an agent in the room that does not answer says so on its tile, with what o
   } finally {
     globalThis.ResizeObserver = measured;
   }
+});
+
+test("called from a chat one is in its meeting at once; left, it is called again from the list", async () => {
+  const calls = kernel({
+    live: [],
+    chats: [conversation("c-meeting", 10), conversation("c-other", 5)],
+  });
+  await open("/meetings?chat=c-meeting");
+  await settle();
+  const called = () => calls.filter((call) => call.startsWith("called"));
+  expect(called()).toEqual(["called c-meeting"]);
+  expect(at).toBe("/meetings?room=m-again");
+  expect(rooms.at(-1)!.left).toBe(false);
+  await press("[data-leave]");
+  expect(rooms.at(-1)!.left).toBe(true);
+  expect(at).toBe("/meetings");
+  const places = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-meeting]")].map(
+      (row) => row.dataset.meeting,
+    );
+  expect(places()).toEqual(["c-meeting", "c-other"]);
+  // Live still, it is entered, and one that ended is called again.
+  await press('[data-meeting="c-meeting"] button');
+  expect(called()).toHaveLength(1);
+  expect(at).toBe("/meetings?room=m-again");
+  await press("[data-leave]");
+  await press('[data-meeting="c-other"] button');
+  expect(called()).toEqual(["called c-meeting", "called c-other"]);
+  expect(rooms.at(-1)!.left).toBe(false);
 });
 
 test("leaving a call leaves its room, and its tab, whatever other tabs are open", async () => {

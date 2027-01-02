@@ -86,6 +86,17 @@ export function useMeetings(enabled: boolean, kernel = kernelUrl()) {
       await again();
       return meeting;
     },
+    /**
+     * Calls from a chat: a meeting's own goes on where it was, with its conversation and its
+     * agents; any other chat's is the one it had before, or its first.
+     */
+    async call(conversation_id: string) {
+      const { meeting } = await api<{ meeting: Meeting }>("/meetings", {
+        conversation_id,
+      });
+      await again();
+      return meeting;
+    },
     join: (meetingId: string) =>
       api<RoomAccess>(`/meetings/${meetingId}/join`, {}),
     async invite(meetingId: string, actor_id: string) {

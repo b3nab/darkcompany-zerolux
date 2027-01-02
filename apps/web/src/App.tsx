@@ -147,13 +147,6 @@ type Health = { version: string; capabilities: string[] };
 const workspaceTone = (name = "") =>
   `var(--color-${authorColor(name).slice("text-".length)})`;
 
-/** The meetings' head, until one is in a room, which has its own. */
-function MeetingsHead() {
-  return new URLSearchParams(useLocation().search).has("room") ? null : (
-    <PageHead title="Meetings" />
-  );
-}
-
 /** A page for what its address names. */
 function At({ children }: { children: (id: string) => ReactNode }) {
   return children(useParams().id!);
@@ -835,7 +828,6 @@ function Window({
           path="/meetings"
           element={
             <div className="flex min-h-0 flex-1 flex-col">
-              <MeetingsHead />
               <Meetings
                 workspace={workspace}
                 chat={chat}

@@ -339,8 +339,7 @@ export function ChatView({
           Join
         </Link>
       ) : (
-        !thread &&
-        conversation.kind !== "meeting" && (
+        !thread && (
           <Link
             to={`/meetings?chat=${conversation.id}`}
             className={buttonVariants({
@@ -350,7 +349,7 @@ export function ChatView({
             })}
           >
             <PhoneIcon />
-            Meet
+            {conversation.kind === "meeting" ? "Call again" : "Call"}
           </Link>
         )
       )}

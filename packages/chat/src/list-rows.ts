@@ -244,15 +244,6 @@ export function listRows({
     : rows;
 }
 
-/** The chats of the meetings that ended, which the list leaves out: the latest first. */
-export const endedMeetingChats = (
-  conversations: Conversation[],
-  meetings: Meeting[],
-) =>
-  listChats(conversations, "groups").filter(
-    (c) => c.kind === "meeting" && !liveMeeting(meetings, c.id),
-  );
-
 export interface ListSection {
   key: string;
   title: string;
