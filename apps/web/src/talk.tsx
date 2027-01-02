@@ -165,10 +165,10 @@ function Now({
           >
             {talkState(talk)}
           </span>
-          {works && !talk.error && !asks && !talk.resting && (
+          {works && !talk.error && !asks && (
             <span className="text-faint">working</span>
           )}
-          {keys && (talk.muted || talk.resting) && !talk.error && (
+          {keys && talk.muted && !talk.error && (
             <span className="flex shrink-0 items-center gap-1.5 text-faint @max-md:hidden">
               {talk.muted && "hold"}
               <Kbd>Space</Kbd>
@@ -193,7 +193,7 @@ function Now({
 
 /** Each thing one does with a talk: its own microphone, the session's voice, and its end. */
 function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
-  const closed = talk.muted || talk.resting;
+  const closed = talk.muted;
   // Before it hears and speaks there is nothing to close.
   const ready = !talk.error && talk.turn !== "opening" && talk.turn !== "lost";
   return (
@@ -233,7 +233,6 @@ function Acts({ talk, talks }: { talk: Talk; talks: Talks }) {
             className={cn(
               talk.muted &&
                 "bg-destructive/12 text-destructive hover:bg-destructive/18 hover:text-destructive",
-              talk.resting && !talk.muted && "text-faint",
             )}
           >
             {closed ? <MicOffIcon /> : <MicIcon />}
@@ -283,7 +282,6 @@ export function TalkRow() {
       aria-label="Talk"
       data-talk={talk.turn}
       data-muted={talk.muted || undefined}
-      data-resting={talk.resting || undefined}
       className="@container flex h-11 animate-in items-center gap-2.5 border-b border-border pr-1.5 pl-3 duration-200 fade-in"
     >
       <Sign talk={talk} level={talks.level} />
@@ -446,7 +444,7 @@ const writes = (target: EventTarget | null) =>
   target instanceof Element &&
   !!target.closest("input, textarea, select, [contenteditable], .xterm");
 
-/** Space talks: held while muted, pressed while the microphone rests. Esc stops what is read. */
+/** Space held talks while muted. Esc stops what is read. */
 export function useTalkKeys(session: string, inUse: () => boolean) {
   const talks = useTalks();
   const use = useRef(inUse);
@@ -476,10 +474,7 @@ export function useTalkKeys(session: string, inUse: () => boolean) {
       )
         return;
       if (held) return event.preventDefault();
-      if (talk.resting && !talk.muted) {
-        event.preventDefault();
-        talks.mute(false);
-      } else if (talk.muted && !event.repeat) {
+      if (talk.muted && !event.repeat) {
         event.preventDefault();
         held = true;
         talks.hold(true);

@@ -1196,7 +1196,7 @@ await flow(
   },
 );
 await flow(
-  "talk: muted, resting, only written, asked, and lost, each says so",
+  "talk: muted, only written, asked, and lost, each says so",
   async () => {
     await open("/w/hq/console/landing");
     await page.js(`document.querySelector("[data-talk-start]").click()`);
@@ -1212,7 +1212,6 @@ await flow(
     );
     await click("Read answers aloud");
     for (const [what, test] of [
-      ["rest", `t.dataset.resting === "true"`],
       ["lost", `t.dataset.talk === "lost"`],
       ["blocked", `!!t.querySelector(".text-destructive")`],
       ["permission", `t.dataset.talk === "speaking"`],

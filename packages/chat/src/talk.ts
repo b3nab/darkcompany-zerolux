@@ -20,11 +20,6 @@ export interface Talk {
   turn: TalkTurn;
   /** The person closed the microphone. */
   muted: boolean;
-  /**
-   * The microphone closed by itself: the session has worked for a while and nobody spoke. It
-   * opens again as the session speaks, or when the person wants it.
-   */
-  resting: boolean;
   /** The session's answers are written and not read. */
   silent: boolean;
   /** What was just said, or what is being read, a sentence at a time. */
@@ -74,11 +69,7 @@ export function useTalk() {
 
 /** Whether the microphone is open: what one says is heard. */
 export const talkOpen = (talk: Talk) =>
-  !talk.muted &&
-  !talk.resting &&
-  !talk.error &&
-  talk.turn !== "opening" &&
-  talk.turn !== "lost";
+  !talk.muted && !talk.error && talk.turn !== "opening" && talk.turn !== "lost";
 
 /** What a talk does now, in a few words, where neither side's are shown. */
 export function talkState(talk: Talk): string {
@@ -96,7 +87,6 @@ export function talkState(talk: Talk): string {
       return "Speaking";
   }
   if (talk.muted) return "Muted";
-  if (talk.resting) return "Microphone off while it works";
   if (talk.asks)
     return talk.asks === "permission"
       ? "Say allow, or deny"

@@ -141,7 +141,7 @@ function Acts({
   /** In little room: the microphone and the end. */
   few?: boolean;
 }) {
-  const closed = talk.muted || talk.resting;
+  const closed = talk.muted;
   const ready = !talk.error && talk.turn !== "opening" && talk.turn !== "lost";
   return (
     <View className="flex-row items-center">
@@ -169,13 +169,7 @@ function Acts({
             icon={closed ? MicOffIcon : MicIcon}
             label={closed ? "Unmute" : "Mute"}
             selected={closed}
-            tone={
-              talk.muted
-                ? "--color-destructive"
-                : talk.resting
-                  ? "--color-faint"
-                  : undefined
-            }
+            tone={talk.muted ? "--color-destructive" : undefined}
             className={talk.muted ? "bg-destructive/10" : undefined}
             onPress={() => talks.mute(!closed)}
           />

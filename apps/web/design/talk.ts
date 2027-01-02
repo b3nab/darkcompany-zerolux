@@ -115,7 +115,7 @@ export const createTalks = (): Talks | undefined => {
     for (const [i, one] of spoken[line].entries()) {
       if (mine !== run || !talk) return false;
       if (talk.silent) break;
-      change({ turn: "speaking", words: one.text, resting: false });
+      change({ turn: "speaking", words: one.text });
       audio.src = await sound(`${line}-${i}`);
       if (mine !== run || !talk) return false;
       sounding = { levels: one.levels, from: performance.now() };
@@ -216,10 +216,6 @@ export const createTalks = (): Talks | undefined => {
     } as never);
     tail(sid, { activity: "working", output_at: Date.now() });
     change({ turn: "listening", words: undefined });
-    // Nobody speaks, and it works: its microphone rests.
-    if (!(await wait(6000, mine))) return;
-    change({ resting: true });
-    tone(523, 392);
     if (!(await wait(9000, mine))) return;
     record(sid).add({
       type: "tool_result",
@@ -247,7 +243,6 @@ export const createTalks = (): Talks | undefined => {
       session,
       turn: "opening",
       muted: false,
-      resting: false,
       silent: talk?.silent ?? false,
     };
     change({});
@@ -326,9 +321,8 @@ export const createTalks = (): Talks | undefined => {
       await read("other", mine);
       change({ turn: "listening", words: undefined });
     },
-    mute: () => change({ muted: !talk!.muted, resting: false }),
+    mute: () => change({ muted: !talk!.muted }),
     silent: () => change({ silent: !talk!.silent }),
-    rest: () => change({ resting: true, turn: "listening", words: undefined }),
     lost: async (mine) => {
       hush();
       change({ turn: "lost", words: undefined });
@@ -369,7 +363,6 @@ export const createTalks = (): Talks | undefined => {
       ...(!["mute", "silent"].includes(what) && {
         asks: undefined,
         waits: undefined,
-        resting: false,
       }),
     });
     void scenes[what]?.(mine);
@@ -389,7 +382,7 @@ export const createTalks = (): Talks | undefined => {
       talk = undefined;
       listeners.forEach((listen) => listen());
     },
-    mute: (muted) => change({ muted, resting: false }),
+    mute: (muted) => change({ muted }),
     silence(silent) {
       if (silent) hush();
       change({
