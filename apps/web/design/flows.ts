@@ -1135,7 +1135,7 @@ await flow(
   "a message: what one does with it never covers what comes next",
   async () => {
     await open("/w/hq/console/drag");
-    await wait(
+    await page.wait(
       `(() => {
         const bars = [...document.querySelectorAll('[role=tabpanel] [class*="group/message"] time')].map((e) => e.parentElement);
         const under = (bar) => {
@@ -1149,6 +1149,7 @@ await flow(
         });
       })()`,
       "a bar is over what comes next",
+      40,
     );
   },
 );
