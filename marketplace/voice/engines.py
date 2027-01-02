@@ -207,6 +207,12 @@ class Transcribe:
             self.load(self.folder)
         return self.apart.ask("transcribe", audio, language), language
 
+    def spoken(self, audio: np.ndarray) -> bool:
+        """Whether anybody speaks in it: the model writes words for a cough or a creak too."""
+        if not self.apart.running:
+            self.load(self.folder)
+        return self.apart.ask("spoken", audio)
+
     def memory(self) -> int | None:
         return resident(self.apart.process.pid) if self.apart.running else None
 
@@ -227,9 +233,17 @@ class Writer:
     def load(self, folder: Path, processor: bool) -> None:
         self.model = transcribe_cpp().Model(next(folder.glob("*.gguf")), backend="cpu" if processor else "auto")
         self.session = self.model.session(n_threads=machine.threads())
+        # What tells a voice is brought in with it, not with the first thing said.
+        self.spoken(np.zeros(RATE, dtype=np.float32))
 
     def transcribe(self, audio: np.ndarray, language: str | None) -> str:
         return self.session.run(audio, language=language).text.strip()
+
+    def spoken(self, audio: np.ndarray) -> bool:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+        # A moment of voice is enough: a word said softly across the room is never left out.
+        return bool(get_speech_timestamps(audio, VadOptions(threshold=0.5, min_speech_duration_ms=0, speech_pad_ms=0)))
 
 
 class Tongue:
