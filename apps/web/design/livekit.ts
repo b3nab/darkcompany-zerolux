@@ -17,6 +17,9 @@ export const coming = (name: string, after = 5000) =>
     () => rooms.forEach((room) => room.met && room.comes(name)),
     after,
   );
+/** How many rooms this window is in: none, once one has left. */
+(globalThis as any).inRooms = () =>
+  [...rooms].filter((room) => room.met).length;
 /** The line to the kernel goes, or comes back. */
 export function line(up: boolean) {
   reachable = up;

@@ -1802,6 +1802,11 @@ const routes: [RegExp, Handler][] = [
         coming(b.actor_id);
         announce({ type: "meeting.changed", meeting_id: mt.id });
       }
+      // Its agents are in the room as long as it lasts.
+      if (m[2] === "join" && (mt.again || mt.id !== "mt1"))
+        mt.invited.forEach((id: string, i: number) =>
+          coming(id, 1200 + i * 700),
+        );
       if (m[2] === "end") {
         mt.ended_at = now();
         announce({ type: "meeting.changed", meeting_id: mt.id });

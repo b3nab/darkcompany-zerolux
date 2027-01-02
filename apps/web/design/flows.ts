@@ -1228,7 +1228,7 @@ await flow(
       ) as Promise<string>;
     const seats = (names: string) =>
       has(
-        `[...document.querySelectorAll('[aria-label="In the room"] > li')].map((e) => e.innerText.trim().split("\\n").at(-1)).filter((e) => !e.includes("invited")).map((e) => e.split(" ")[0]).sort().join() === ${J(names)}`,
+        `[...document.querySelectorAll('[aria-label="In the room"] > li')].map((e) => e.innerText.trim().split("\\n")[1]).filter((e) => !e.includes("invited")).map((e) => e.split(" ")[0]).sort().join() === ${J(names)}`,
         "not the same people",
         60,
       );
@@ -1241,7 +1241,12 @@ await flow(
     await see("The three things we agreed on are in Tasks");
     const first = await room();
     await click("Leave");
-    await page.wait(`!location.search.includes("room=")`, "still in it", 30);
+    await page.wait(
+      `!location.search.includes("room=") && inRooms() === 0`,
+      "still in it",
+      30,
+    );
+    await isTabs("Home, pinned | *Meetings");
     // Left and called again: the same meeting, not another one.
     await page.js(
       `document.querySelector('[data-meeting="meet-weekly"] button').click()`,

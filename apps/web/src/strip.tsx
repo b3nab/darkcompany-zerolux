@@ -26,6 +26,7 @@ import {
   closeOthers,
   home,
   isHome,
+  over,
   START,
   frontOf,
   inRoom,
@@ -143,6 +144,9 @@ type Tabs = ReturnType<typeof useBrowse>;
 /** Whether a page is in a tab, which names it: its head need not. */
 const InTab = createContext(false);
 export const useInTab = () => useContext(InTab);
+/** In a tab, puts another page in the place of its own, which is over; none outside one. */
+const Over = createContext<((path: string) => void) | undefined>(undefined);
+export const useOver = () => useContext(Over);
 
 /** How a tab names its page. */
 export interface TabLabel {
@@ -486,6 +490,22 @@ const Strip = memo(function Strip({
   );
 });
 
+function TabOver({
+  tab,
+  go,
+  children,
+}: {
+  tab: string;
+  go: Tabs["go"];
+  children: ReactNode;
+}) {
+  const end = useCallback(
+    (path: string) => go((b) => over(b, tab, path)),
+    [go, tab],
+  );
+  return <Over.Provider value={end}>{children}</Over.Provider>;
+}
+
 /** The latest tabs shown stay as they were left; the older ones are drawn again. */
 const ALIVE = 6;
 
@@ -572,22 +592,24 @@ export function TabPanes({
                     mode={front || inRoom(tab) ? "visible" : "hidden"}
                   >
                     <InTab.Provider value>
-                      <div
-                        role="tabpanel"
-                        id={`page-${tab.id}`}
-                        aria-labelledby={`tab-${tab.id}`}
-                        onFocusCapture={(event) => {
-                          if (event.currentTarget.contains(event.target))
-                            focused.current.set(tab.id, event.target);
-                        }}
-                        inert={!front}
-                        className={cn(
-                          "flex min-h-0 flex-1 flex-col",
-                          !front && "hidden",
-                        )}
-                      >
-                        {page(pathOf(tab), group)}
-                      </div>
+                      <TabOver tab={tab.id} go={go}>
+                        <div
+                          role="tabpanel"
+                          id={`page-${tab.id}`}
+                          aria-labelledby={`tab-${tab.id}`}
+                          onFocusCapture={(event) => {
+                            if (event.currentTarget.contains(event.target))
+                              focused.current.set(tab.id, event.target);
+                          }}
+                          inert={!front}
+                          className={cn(
+                            "flex min-h-0 flex-1 flex-col",
+                            !front && "hidden",
+                          )}
+                        >
+                          {page(pathOf(tab), group)}
+                        </div>
+                      </TabOver>
                     </InTab.Provider>
                   </Activity>
                 );

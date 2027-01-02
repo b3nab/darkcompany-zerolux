@@ -528,3 +528,90 @@ test("an agent in the room that does not answer says so on its tile, with what o
     globalThis.ResizeObserver = measured;
   }
 });
+
+test("leaving a call leaves its room, and its tab, whatever other tabs are open", async () => {
+  const { MotionGlobalConfig } = await import("motion/react");
+  const skip = MotionGlobalConfig.skipAnimations;
+  MotionGlobalConfig.skipAnimations = true;
+  const { TabPanes, useBrowse } = await import("./strip");
+  const { add, pathOf, startWith } = await import("./browse");
+  kernel({ live: [meeting()] });
+  let tabs!: ReturnType<typeof useBrowse>;
+  function App() {
+    const chat = useChat(true, KERNEL);
+    tabs = useBrowse("leaving");
+    return (
+      <TabPanes
+        tabs={tabs}
+        label={(path) => ({ title: path, mark: null })}
+        page={(path) =>
+          path.startsWith("/meetings") ? (
+            <Routes location={path}>
+              <Route
+                path="/meetings"
+                element={
+                  <Meetings
+                    workspace={workspace}
+                    chat={chat}
+                    owner={workspace.actors[0]!}
+                    owns={false}
+                    capabilities={["meetings-v1"]}
+                    busy={false}
+                    perform={async () => true}
+                    hire={() => {}}
+                    storage={{
+                      available: false,
+                      error: "",
+                      upload: async () => [],
+                    }}
+                  />
+                }
+              />
+            </Routes>
+          ) : null
+        }
+      />
+    );
+  }
+  const paths = () => tabs.browse.groups.flat().map(pathOf);
+  try {
+    for (const before of [
+      startWith("/org"),
+      add(startWith("/meetings"), "/org"),
+    ]) {
+      localStorage.clear();
+      sessionStorage.clear();
+      sessionStorage.setItem("zerolux-browse:leaving", JSON.stringify(before));
+      root = createRoot(
+        document.body.appendChild(document.createElement("div")),
+      );
+      await act(async () =>
+        root!.render(
+          <MemoryRouter initialEntries={["/meetings?room=m-1"]}>
+            <Where />
+            <App />
+          </MemoryRouter>,
+        ),
+      );
+      await settle();
+      const room = rooms.at(-1)!;
+      expect(room.left).toBe(false);
+      await act(async () =>
+        document
+          .querySelector<HTMLElement>('[role="tabpanel"] [data-leave]')!
+          .click(),
+      );
+      await settle();
+      expect(room.left).toBe(true);
+      expect(at).toBe("/meetings");
+      expect(paths().filter((path) => path.startsWith("/meetings"))).toEqual([
+        "/meetings",
+      ]);
+      await act(async () => root!.unmount());
+      root = undefined;
+      document.body.replaceChildren();
+    }
+  } finally {
+    MotionGlobalConfig.skipAnimations = skip;
+  }
+});
