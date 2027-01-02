@@ -1132,6 +1132,27 @@ await flow("allow a command from its row's preview", async () => {
 });
 console.log(failed ? `${failed} non riusciti` : "tutti riusciti");
 await flow(
+  "a message: what one does with it never covers what comes next",
+  async () => {
+    await open("/w/hq/console/drag");
+    await wait(
+      `(() => {
+        const bars = [...document.querySelectorAll('[role=tabpanel] [class*="group/message"] time')].map((e) => e.parentElement);
+        const under = (bar) => {
+          let at = bar.closest('[class*="group/message"]');
+          while (at && !at.nextElementSibling) at = at.parentElement;
+          return at?.nextElementSibling;
+        };
+        return bars.length > 1 && bars.every((bar) => {
+          const next = under(bar)?.getBoundingClientRect();
+          return !next?.height || bar.getBoundingClientRect().bottom <= next.top + 0.5;
+        });
+      })()`,
+      "a bar is over what comes next",
+    );
+  },
+);
+await flow(
   "a view's buttons: its edge opens and closes what is beside, its name its menu",
   async () => {
     const on = (key: string, yes: boolean) =>
