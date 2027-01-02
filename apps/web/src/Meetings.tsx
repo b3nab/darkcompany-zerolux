@@ -14,6 +14,7 @@ import {
   PhoneIcon,
   PhoneOffIcon,
   ScreenShareIcon,
+  PlusIcon,
   UserPlusIcon,
   VideoIcon,
   VideoOffIcon,
@@ -27,6 +28,7 @@ import {
   liveSessions,
   mayEnd,
   useMeetings,
+  chatPreview,
   requestLine,
   sessionState,
   useRoom,
@@ -61,12 +63,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Page } from "@/components/page";
 import { Coming } from "@/components/coming";
-import { HeadEnd, HeadStart } from "./panes";
+import { HeadEnd, HeadStart, PageHead } from "./panes";
 import { useInTab } from "./strip";
 import { Media, Stage, Subtitles } from "./Stage";
-import { ActorMark, Eyebrow } from "@/components/presence";
+import { ActorMark } from "@/components/presence";
 import { SidePanel } from "@/components/side-panel";
 import { ChatView } from "./ChatView";
 import { CannotAnswer, Why } from "./SignIn";
@@ -159,18 +160,49 @@ export function Meetings({
             : undefined,
     };
   };
+  const from = chat.conversations.find((c) => c.id === params.get("chat"));
   if (!roomId)
-    return (
-      <Lobby
-        // A chat's Meet opens the lobby for that chat: its meeting belongs to it.
-        from={chat.conversations.find((c) => c.id === params.get("chat"))}
-        conversations={chat.conversations}
-        ready={ready}
+    return from && ready ? (
+      // Instead of the page that asked: going back is not calling again.
+      <Calling
+        from={from}
         meetings={meetings}
-        owner={owner}
-        actor={actor}
-        enter={enter}
+        enter={(id) => setParams({ room: id }, { replace: true })}
       />
+    ) : (
+      <>
+        <PageHead title="Meetings">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8"
+            aria-pressed={params.has("new")}
+            onClick={() => setParams(params.has("new") ? {} : { new: "" })}
+          >
+            <PlusIcon />
+            New meeting
+          </Button>
+        </PageHead>
+        <Lobby
+          conversations={chat.conversations}
+          ready={ready}
+          meetings={meetings}
+          owner={owner}
+          actor={actor}
+          making={params.has("new")}
+          make={(making) => setParams(making ? { new: "" } : {})}
+          enter={enter}
+          line={(c) =>
+            chatPreview(
+              c,
+              chat.conversations,
+              chat.sessions,
+              (id) => actor(id)?.name ?? "someone",
+              owner.id,
+            ).text
+          }
+        />
+      </>
     );
   return (
     <Room
@@ -215,131 +247,200 @@ export function Meetings({
   );
 }
 
-function Lobby({
+/** Rings as one comes to it from a chat: nothing else is asked. */
+function Calling({
   from,
+  meetings,
+  enter,
+}: {
+  from: Conversation;
+  meetings: MeetingList;
+  enter: (id: string) => void;
+}) {
+  const [error, setError] = useState("");
+  const called = useRef(false);
+  useEffect(() => {
+    if (called.current) return;
+    called.current = true;
+    meetings.call(from.id).then(
+      (meeting) => enter(meeting.id),
+      (e: unknown) => setError(errorMessage(e)),
+    );
+    // Once, as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <p
+      role={error ? "alert" : "status"}
+      className={cn(
+        "pt-[24vh] text-center text-[15px]",
+        error ? "text-destructive" : "text-muted-foreground",
+      )}
+    >
+      {error || `Calling ${from.title}…`}
+    </p>
+  );
+}
+
+/**
+ * The meetings one has, each a place to go back to: its conversation and its agents stay, and a
+ * call goes on in it whenever one wants. A new one stands apart.
+ */
+function Lobby({
   conversations,
   ready,
   meetings,
   owner,
   actor,
+  making,
+  make,
   enter,
+  line,
 }: {
-  from?: Conversation;
   conversations: Conversation[];
   ready: boolean;
   meetings: MeetingList;
   owner: Actor;
   actor: (id: string) => Actor | undefined;
+  /** A new one is being named. */
+  making: boolean;
+  make: (making: boolean) => void;
   enter: (id: string) => void;
+  /** The last words said in one. */
+  line: (conversation: Conversation) => string;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string>();
   const [error, setError] = useState("");
-  const past =
+  const all =
     ready && !meetings.loaded
       ? []
-      : listChats(conversations, "groups").filter(
-          (c) => c.kind === "meeting" && !liveMeeting(meetings.meetings, c.id),
-        );
-  async function start(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const title = String(new FormData(event.currentTarget).get("title"));
-    setBusy(true);
+      : listChats(conversations, "groups").filter((c) => c.kind === "meeting");
+  const live = (c: Conversation) => liveMeeting(meetings.meetings, c.id);
+  const now = all.filter(live);
+  const before = all.filter((c) => !live(c));
+  async function open(key: string, work: () => Promise<Meeting>) {
+    setBusy(key);
+    setError("");
     try {
-      const meeting = await meetings.start(
-        title.trim() || from?.title || `${owner.name}'s meeting`,
-        from?.id ?? null,
-      );
-      enter(meeting.id);
+      enter((await work()).id);
     } catch (e) {
       setError(errorMessage(e));
-      setBusy(false);
     }
+    // The list may stay where it is while one is in the room, and come back after.
+    setBusy(undefined);
   }
-  return (
-    <Page className="max-w-180">
-      {from && <Eyebrow>A meeting for {from.title}</Eyebrow>}
-      <form onSubmit={(e) => void start(e)} className="flex flex-wrap gap-2">
-        <Input
-          key={from?.id}
-          name="title"
-          aria-label="Meeting title"
-          defaultValue={from?.title}
-          placeholder="Weekly sync"
-          disabled={!ready}
-          className="min-w-48 flex-1"
-        />
-        <Button type="submit" disabled={!ready || busy}>
-          <PhoneIcon />
-          Start a meeting
-        </Button>
-      </form>
-      {(error || meetings.error) && (
-        <p
-          role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+  const row = (c: Conversation, at: number) => {
+    const meeting = live(c);
+    const others = c.members
+      .map((m) => m.actor_id)
+      .filter((id) => id !== owner.id);
+    return (
+      <li
+        key={c.id}
+        data-meeting={c.id}
+        className="group/row relative flex min-h-17 items-center gap-3.5 rounded-xl px-3 transition-colors hover:bg-accent/60"
+      >
+        <Faces ids={others.length ? others : [owner.id]} actor={actor} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <Link
+            to={meeting ? `/meetings?room=${meeting.id}` : `/chats/${c.id}`}
+            className="truncate text-[15px] font-medium outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
+          >
+            {c.title}
+          </Link>
+          <span className="truncate text-[13px] text-muted-foreground">
+            {meeting
+              ? `${meeting.participants.map((id) => (id === owner.id ? "you" : (actor(id)?.name ?? "someone"))).join(", ") || "Nobody"} in the room`
+              : line(c) ||
+                others.map((id) => actor(id)?.name ?? "someone").join(", ") ||
+                "Just you"}
+          </span>
+        </span>
+        <span className="shrink-0 text-[13px] text-faint tabular-nums">
+          {meeting
+            ? duration(Date.now() - meeting.started_at)
+            : c.last_message && ago(c.last_message.created_at)}
+        </span>
+        <Button
+          size="sm"
+          // The one to go back to first is the one that stands out.
+          variant={meeting || (!now.length && at === 0) ? "default" : "outline"}
+          disabled={!ready || !!busy}
+          className="relative h-8 w-28"
+          onClick={() =>
+            meeting
+              ? enter(meeting.id)
+              : void open(c.id, () => meetings.call(c.id))
+          }
         >
-          {error || meetings.error}
-        </p>
-      )}
-      {ready &&
-      !meetings.loaded &&
-      !meetings.error &&
-      !meetings.meetings.length ? (
-        <Coming />
-      ) : (
-        <section className="flex flex-col gap-2.5">
-          <Eyebrow>Live now · {meetings.meetings.length}</Eyebrow>
-          {meetings.meetings.map((meeting) => (
-            <div
-              key={meeting.id}
-              className="flex items-center gap-3.5 rounded-xl px-3.5 py-3 ring-1 ring-border"
-            >
-              <Faces ids={meeting.participants} actor={actor} />
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <strong className="truncate text-[14px] font-medium">
-                  {meeting.title}
-                </strong>
-                <span className="truncate text-[12.5px] text-muted-foreground">
-                  {meeting.participants.length} in the room · started{" "}
-                  {ago(meeting.started_at)}
-                </span>
-              </div>
-              <Button size="sm" onClick={() => enter(meeting.id)}>
-                <PhoneIcon />
-                Join
-              </Button>
-            </div>
-          ))}
-          {meetings.meetings.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              {ready ? "No live meetings" : "Meetings unavailable"}
-            </p>
-          )}
-        </section>
-      )}
-      {past.length > 0 && (
-        <section className="flex flex-col gap-2.5">
-          <Eyebrow>Past meetings</Eyebrow>
-          {past.map(({ id, title, last_message }) => (
-            <Link
-              key={id}
-              to={`/chats/${id}`}
-              className="flex items-center gap-3.5 rounded-xl px-3.5 py-3 text-sm ring-1 ring-border transition-colors hover:bg-accent"
-            >
-              <MessagesSquareIcon className="size-4 shrink-0 text-faint" />
-              <span className="min-w-0 flex-1 truncate font-medium">
-                {title}
-              </span>
-              {last_message && (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {ago(last_message.created_at)}
-                </span>
-              )}
-            </Link>
-          ))}
-        </section>
-      )}
-    </Page>
+          <PhoneIcon />
+          {busy === c.id ? "Calling…" : meeting ? "Join" : "Call again"}
+        </Button>
+      </li>
+    );
+  };
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-16 md:px-6">
+      <div className="mx-auto flex max-w-3xl flex-col gap-6">
+        {(making || (meetings.loaded && !all.length)) && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const title = String(
+                new FormData(event.currentTarget).get("title"),
+              ).trim();
+              void open("new", () =>
+                meetings.start(title || `${owner.name}'s meeting`),
+              );
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") make(false);
+            }}
+            className="flex gap-2 pt-1"
+          >
+            <Input
+              name="title"
+              aria-label="What it is about"
+              placeholder="What it is about"
+              autoFocus
+              disabled={!ready}
+              className="h-10 min-w-0 flex-1 text-[15px]"
+            />
+            <Button type="submit" disabled={!ready || !!busy} className="h-10">
+              <PhoneIcon />
+              Start
+            </Button>
+          </form>
+        )}
+        {(error || meetings.error) && (
+          <p role="alert" className="text-[14px] text-destructive">
+            {error || meetings.error}
+          </p>
+        )}
+        {ready && !meetings.loaded && !meetings.error && <Coming />}
+        {now.length > 0 && (
+          <section aria-label="Live now">
+            <h2 className="pb-1.5 text-[13px] text-agent-foreground">
+              Live now
+            </h2>
+            <ul className="-mx-3 flex flex-col gap-0.5">{now.map(row)}</ul>
+          </section>
+        )}
+        {before.length > 0 && (
+          <section aria-label="Yours">
+            {now.length > 0 && (
+              <h2 className="pb-1.5 text-[13px] text-faint">Before</h2>
+            )}
+            <ul className="-mx-3 flex flex-col gap-0.5">{before.map(row)}</ul>
+          </section>
+        )}
+        {!ready && (
+          <p className="text-[14px] text-muted-foreground">
+            Meetings unavailable
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -881,6 +982,7 @@ function Invitable({ people, agents, invite }: Omit<Inviting, "disabled">) {
 }
 
 /** Who is in a meeting, as overlapping marks. */
+/** Who is in it, as many as its place has room for. */
 function Faces({
   ids,
   actor,
@@ -888,19 +990,32 @@ function Faces({
   ids: string[];
   actor: (id: string) => Actor | undefined;
 }) {
+  const all = [...new Set(ids)];
+  const shown = all.length > 3 ? all.slice(0, 2) : all;
+  const ring = "size-7 text-[11.5px] ring-2 ring-background";
   return (
-    <span className="flex -space-x-1.5">
-      {[...new Set(ids)].map((id) => {
+    <span className="flex w-17 shrink-0 -space-x-2">
+      {shown.map((id) => {
         const a = actor(id);
         return (
           <ActorMark
             key={id}
             kind={a?.kind ?? "agent"}
             name={a?.name ?? "?"}
-            className="size-6 text-[10px] ring-2 ring-background"
+            className={ring}
           />
         );
       })}
+      {all.length > shown.length && (
+        <span
+          className={cn(
+            ring,
+            "grid place-items-center rounded-full bg-muted text-muted-foreground",
+          )}
+        >
+          +{all.length - shown.length}
+        </span>
+      )}
     </span>
   );
 }

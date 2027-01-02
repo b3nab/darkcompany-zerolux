@@ -120,3 +120,16 @@ test("the home is the first tab and stays, whatever is opened, moved or closed",
   expect(current(now)).toBe(current(before));
   expect(isBrowse(now)).toBe(true);
 });
+
+test("a call from a chat takes the place of the page that rang, and back is that chat", () => {
+  const b = visit(
+    visit(startWith("/chats/a"), "/meetings?chat=a"),
+    "/meetings?room=r",
+  );
+  expect(paths(b)).toEqual([["/meetings?room=r"]]);
+  expect(addressOf(step(b, -1))).toBe("/chats/a");
+  // Asked for from a page of its own, a room is a tab of its own.
+  expect(paths(visit(startWith("/org"), "/meetings?room=r"))).toEqual([
+    ["/org", "/meetings?room=r"],
+  ]);
+});

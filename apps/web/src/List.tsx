@@ -445,7 +445,11 @@ export function List({
                 ? undefined
                 : [
                     {
-                      title: meeting ? "Join" : "Meet",
+                      title: meeting
+                        ? "Join"
+                        : c.kind === "meeting"
+                          ? "Call again"
+                          : "Call",
                       icon: "phone",
                       onPress: () =>
                         navigate(

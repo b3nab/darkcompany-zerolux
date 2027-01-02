@@ -923,6 +923,27 @@ export class Kernel {
       },
     ];
   }
+  /** A meeting's own conversation, as it begins: whoever calls, and who its chat had. */
+  chat(title: string, from?: Conversation) {
+    const c = {
+      id: crypto.randomUUID(),
+      kind: "meeting",
+      title,
+      paused: false,
+      members: from
+        ? from.members.map((m) => ({ ...m }))
+        : [{ actor_id: "ben", session_id: null }],
+      last_seq: 0,
+      read_seq: 0,
+      parent_id: null,
+      root_message_id: null,
+      closed_at: null,
+      last_message: null,
+    } as unknown as Conversation;
+    this.messages.set(c.id, []);
+    this.conversations.push(c);
+    return c;
+  }
   crowd() {
     const words = [
         "Search in the history",

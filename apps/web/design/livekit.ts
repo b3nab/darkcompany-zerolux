@@ -12,8 +12,11 @@ export function announce(event: Record<string, unknown>) {
     room.say("dataReceived", payload, undefined, undefined, "chat");
 }
 /** An agent brought into the meeting comes a little later. */
-export const coming = (name: string) =>
-  setTimeout(() => rooms.forEach((room) => room.met && room.comes(name)), 5000);
+export const coming = (name: string, after = 5000) =>
+  setTimeout(
+    () => rooms.forEach((room) => room.met && room.comes(name)),
+    after,
+  );
 /** The line to the kernel goes, or comes back. */
 export function line(up: boolean) {
   reachable = up;
@@ -126,6 +129,8 @@ export class Room {
     this.state = "connected";
     rooms.add(this);
     if (url === "ws://meeting") this.meet();
+    // One called again: whoever it has comes back to it.
+    if (url === "ws://again") this.met = true;
   }
   comes(name: string) {
     if (this.remoteParticipants.has(name)) return;

@@ -47,6 +47,7 @@ import {
   useExtensionRead,
   useKeptText,
   newId,
+  listChats,
 } from "@zerolux/chat";
 import type {
   Chat,
@@ -963,15 +964,24 @@ function Rooms({ home }: { home: Home }) {
   const { meetings, loaded, error } = useMeetings(true);
   const navigate = useNavigate();
   const [meeting] = meetings;
+  // Nobody meets: the last one is the one to go back to.
+  const last = listChats(home.chat.conversations, "groups").find(
+    (c) => c.kind === "meeting",
+  );
+  const faces = meeting
+    ? meeting.participants
+    : last?.members.map((m) => m.actor_id).filter((id) => id !== home.me.id);
   return (
     <div className="flex flex-1 flex-col justify-between px-4 pb-4">
-      {meeting ? (
+      {!loaded && !error ? (
+        <Coming rows={1} />
+      ) : meeting || last ? (
         <span className="flex flex-col gap-2">
           <span className="truncate text-[15px] font-medium">
-            {meeting.title}
+            {(meeting ?? last)!.title}
           </span>
           <span className="flex gap-1">
-            {meeting.participants.map((id) => {
+            {faces?.map((id) => {
               const who = home.actors.find((a) => a.id === id);
               return (
                 who && (
@@ -986,8 +996,6 @@ function Rooms({ home }: { home: Home }) {
             })}
           </span>
         </span>
-      ) : !loaded && !error ? (
-        <Coming rows={1} />
       ) : (
         <span className="text-[13.5px] text-faint">Nobody is meeting.</span>
       )}
@@ -996,11 +1004,17 @@ function Rooms({ home }: { home: Home }) {
         size="sm"
         className="self-start"
         onClick={() =>
-          navigate(meeting ? `/meetings?room=${meeting.id}` : "/meetings?new")
+          navigate(
+            meeting
+              ? `/meetings?room=${meeting.id}`
+              : last
+                ? `/meetings?chat=${last.id}`
+                : "/meetings?new",
+          )
         }
       >
         <PhoneIcon />
-        {meeting ? "Join" : "Start one"}
+        {meeting ? "Join" : last ? "Call again" : "Start one"}
       </Button>
     </div>
   );

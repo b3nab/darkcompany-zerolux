@@ -192,7 +192,7 @@ function Head({ member, about }: { member: Actor; about: string }) {
               )
             : null}
           {direct
-            ? way(PhoneIcon, "Meet", () =>
+            ? way(PhoneIcon, "Call", () =>
                 router.push({
                   pathname: "/meetings",
                   params: { chat: direct.id },

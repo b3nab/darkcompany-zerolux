@@ -23,6 +23,15 @@ const groups: [string, [string, string, string?][]][] = [
     ],
   ],
   [
+    "Rientrare nella stessa riunione",
+    [
+      ["Le tue riunioni", "/w/hq/meetings"],
+      ["Una nuova, a parte", "/w/hq/meetings?new"],
+      ["La chat di una riunione", "/w/hq/chats/meet-weekly"],
+      ["Chiamare da una chat", "/w/hq/chats/team"],
+    ],
+  ],
+  [
     "I pulsanti delle viste",
     [
       ["Una sessione", "/w/hq/console/drag"],

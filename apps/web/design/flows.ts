@@ -1219,4 +1219,67 @@ await flow(
   },
 );
 
+await flow(
+  "meetings: one goes back to the same, with its chat and its agents",
+  async () => {
+    const room = () =>
+      page.js(
+        `new URLSearchParams(location.search).get("room")`,
+      ) as Promise<string>;
+    const seats = (names: string) =>
+      has(
+        `[...document.querySelectorAll('[aria-label="In the room"] > li')].map((e) => e.innerText.trim().split("\\n").at(-1)).filter((e) => !e.includes("invited")).map((e) => e.split(" ")[0]).sort().join() === ${J(names)}`,
+        "not the same people",
+        60,
+      );
+    // From the list of meetings, one press and it is live again, with who was in it.
+    await open("/w/hq/meetings");
+    await page.js(
+      `document.querySelector('[data-meeting="meet-weekly"] button').click()`,
+    );
+    await seats("Ben,zero");
+    await see("The three things we agreed on are in Tasks");
+    const first = await room();
+    await click("Leave");
+    await page.wait(`!location.search.includes("room=")`, "still in it", 30);
+    // Left and called again: the same meeting, not another one.
+    await page.js(
+      `document.querySelector('[data-meeting="meet-weekly"] button').click()`,
+    );
+    await seats("Ben,zero");
+    if ((await room()) !== first) throw new Error("another meeting");
+    // From its chat, the call takes its tab, and back is the chat.
+    await open("/w/hq/chats/meet-store");
+    await click("Call again");
+    await seats("Ben,nabu");
+    await isTabs("Home, pinned | *Store launch");
+    await click("Back");
+    await page.wait(
+      `location.pathname.endsWith("/chats/meet-store")`,
+      "not back in its chat",
+      30,
+    );
+    // A new one stands apart, with the name one gives it.
+    await open("/w/hq/meetings");
+    await click("New meeting");
+    await page.type("Names of the plans");
+    for (const type of ["keyDown", "keyUp"])
+      await page.call("Input.dispatchKeyEvent", {
+        type,
+        key: "Enter",
+        code: "Enter",
+        windowsVirtualKeyCode: 13,
+        ...(type === "keyDown" && { text: "\r" }),
+      });
+    await page.wait(`location.search.includes("room=")`, "not started", 40);
+    await see("Names of the plans");
+    // A chat is called at once, with its own agents.
+    await open("/w/hq/chats/dm-marta");
+    await page.js(
+      `[...document.querySelectorAll("[data-view-head] a")].find((e) => e.innerText.trim() === "Call").click()`,
+    );
+    await page.wait(`location.search.includes("room=")`, "no call", 40);
+  },
+);
+
 process.exit(failed ? 1 : 0);

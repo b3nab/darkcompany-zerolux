@@ -128,6 +128,12 @@ export function visit(b: Browse, path: string, restoring = false): Browse {
         tab.id,
       );
   }
+  // Called from a chat, the call takes the place of the page that rang: back is that chat.
+  if (/^\/meetings\?(.*&)?chat=/.test(pathOf(front)) && !front.pinned)
+    return withTab(b, b.focus, {
+      ...front,
+      paths: put(front.paths, front.at, path),
+    });
   if (restoring || holds(front) || key.startsWith("/meetings#"))
     return add(b, path);
   const paths = [...front.paths.slice(0, front.at + 1), path].slice(-30);

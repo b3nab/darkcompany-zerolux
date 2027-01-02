@@ -1730,17 +1730,63 @@ const routes: [RegExp, Handler][] = [
     /^\/meetings$/,
     (_, b) => {
       if (b) {
+        const from = k.conversations.find((x) => x.id === b.conversation_id);
+        // A meeting's own conversation, or a chat that had one: the same goes on.
+        const had = k.meetings.find(
+          (x) =>
+            from && (x.chat_id === from.id || x.conversation_id === from.id),
+        );
+        if (had || from?.kind === "meeting") {
+          const mt: any = had ?? {
+            id: uid(),
+            title: from!.title,
+            conversation_id: null,
+            chat_id: from!.id,
+            started_by: "ben",
+            invited: [],
+          };
+          if (!had) k.meetings.push(mt);
+          if (mt.ended_at !== null)
+            Object.assign(mt, {
+              again: true,
+              started_at: now(),
+              ended_at: null,
+              participants: ["ben"],
+              invited: from!.members
+                .map((m: any) => m.actor_id)
+                .filter(
+                  (id: string) =>
+                    k.actors.find((a) => a.id === id)?.kind === "agent",
+                ),
+            });
+          mt.invited.forEach((id: string, i: number) =>
+            coming(id, 1500 + i * 700),
+          );
+          announce({ type: "meeting.changed", meeting_id: mt.id });
+          return { meeting: mt };
+        }
+        const c = k.chat(b.title || from?.title || "Meeting", from);
         const mt = {
           id: uid(),
-          title: b.title || "Meeting",
+          title: c.title,
           conversation_id: b.conversation_id ?? null,
-          chat_id: "meet",
+          chat_id: c.id,
           started_by: "ben",
           started_at: now(),
           ended_at: null,
           participants: ["ben"],
-          invited: [],
+          invited: from
+            ? from.members
+                .map((m: any) => m.actor_id)
+                .filter(
+                  (id: string) =>
+                    k.actors.find((a) => a.id === id)?.kind === "agent",
+                )
+            : [],
         };
+        mt.invited.forEach((id: string, i: number) =>
+          coming(id, 1500 + i * 700),
+        );
         k.meetings.push(mt);
         return { meeting: mt };
       }
@@ -1760,7 +1806,11 @@ const routes: [RegExp, Handler][] = [
         mt.ended_at = now();
         announce({ type: "meeting.changed", meeting_id: mt.id });
       }
-      return { url: "ws://meeting", token: "design", meeting: mt };
+      return {
+        url: mt.id === "mt1" && !mt.again ? "ws://meeting" : "ws://again",
+        token: "design",
+        meeting: mt,
+      };
     },
   ],
   [
