@@ -273,9 +273,6 @@ class Fake:
             return Fake.said, language or "Italian"
         return f"aspen {' '.join(vocabulary)}".strip(), language or "Italian"
 
-    def spoken(self, audio):
-        return bool(np.abs(audio).max() > 0.1)
-
     def memory(self):
         return 1000
 
@@ -338,15 +335,18 @@ class Keeping(unittest.TestCase):
     def test_a_sound_nobody_says_is_no_words_unless_silence_is_to_be_heard(self):
         model = self.few()
         self.have(model.id)
-        noise = np.full(16000, 0.05, dtype=np.float32)
-        self.assertEqual(self.ears.hear(noise, [])["text"], "")
         # Nor does it bring another model in, for a language nobody spoke.
         self.downloads.start = Mock()
-        self.assertEqual(self.ears.hear(noise, [], spoken="ru")["text"], "")
-        self.downloads.start.assert_not_called()
-        self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["text"], "aspen")
-        self.ears.configure(replace(self.ears.config, vad=False))
-        self.assertEqual(self.ears.hear(noise, [], spoken="it")["text"], "aspen")
+        with patch("telling.voiced", return_value=0.03):
+            self.assertEqual(self.ears.hear(SPEECH, [])["text"], "")
+            self.assertEqual(self.ears.hear(SPEECH, [], spoken="ru")["text"], "")
+            self.downloads.start.assert_not_called()
+            self.ears.configure(replace(self.ears.config, vad=False))
+            self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["text"], "aspen")
+        # A word alone is enough.
+        self.ears.configure(replace(self.ears.config, vad=True))
+        with patch("telling.voiced", return_value=0.19):
+            self.assertEqual(self.ears.hear(SPEECH, [], spoken="it")["text"], "aspen")
 
     def test_the_first_choice_is_the_same_on_every_computer_and_writes_its_languages_alone(self):
         for platform, backends in (("windows-x86_64", ["cpu"]), ("linux-x86_64", ["cuda", "cpu"])):
