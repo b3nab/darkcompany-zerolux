@@ -714,7 +714,15 @@ async fn called_again_a_meeting_goes_on_with_its_conversation_and_its_agents_als
     kernel
         .until(
             &id,
-            |m| m.is_some_and(|m| m["participants"] == json!([owner])),
+            // Who called is there, and its agent's voice too.
+            |m| {
+                m.and_then(|m| m["participants"].as_array())
+                    .is_some_and(|there| {
+                        [&owner, &actor]
+                            .iter()
+                            .all(|one| there.contains(&json!(one)))
+                    })
+            },
             Duration::from_secs(30),
         )
         .await;
